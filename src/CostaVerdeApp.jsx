@@ -2453,7 +2453,7 @@ function HolidaysModal({ officialHolidays = [], onClose }) {
           </button>
         </div>
         <div className="text-[12px] text-ink-soft mt-2 leading-snug">
-          Pendant ces périodes, l'assiduité des <strong className="text-ink">Aiki Baby</strong> et <strong className="text-ink">Jeunes</strong> n'est pas comptée (pas de cours). Les <strong className="text-ink">séniors / adultes</strong> ne sont pas concernés.
+          Pendant les vacances, l'assiduité n'est pas comptée (pas de cours). <strong className="text-ink">Enfants</strong> (Aiki Baby + Jeunes) : à chaque période. <strong className="text-ink">Séniors / adultes</strong> : seulement à <strong className="text-ink">Noël</strong> et en <strong className="text-ink">été</strong> (le club ferme ; ils ont cours le reste de l'année).
         </div>
 
         <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Calendrier officiel — Académie de Corse</div>
@@ -2463,15 +2463,22 @@ function HolidaysModal({ officialHolidays = [], onClose }) {
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
-            {list.map((r, i) => (
-              <div key={i} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
-                <span className="text-[13px]">🏖️</span>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px] text-ink truncate">{r.label}</div>
-                  <div className="text-[11px] text-ink-muted tabular-nums">{fmt(r.start)} → {fmt(r.end)}</div>
+            {list.map((r, i) => {
+              const l = (r.label || "").toLowerCase();
+              const tous = l.includes("noël") || l.includes("noel") || l.includes("été") || l.includes("ete");
+              return (
+                <div key={i} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
+                  <span className="text-[13px]">🏖️</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] text-ink truncate">{r.label}</div>
+                    <div className="text-[11px] text-ink-muted tabular-nums">{fmt(r.start)} → {fmt(r.end)}</div>
+                  </div>
+                  <div className={`text-[9.5px] font-bold tracking-section uppercase rounded-full px-2 py-0.5 shrink-0 ${tous ? "bg-pine/10 text-pine border border-pine/30" : "bg-gold/15 text-gold border border-gold/30"}`}>
+                    {tous ? "Tous" : "Enfants"}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div className="text-[11px] text-ink-muted mt-3 leading-snug px-1">
@@ -4372,13 +4379,22 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   // Saison FFAB en cours (1er sept → 31 août) : tous les KPIs de présence y
   // sont scopés et repartent à zéro au 1er septembre.
   const season = currentSeasonRange(new Date(now));
-  // Vacances scolaires (Noël + été intégrés + périodes manuelles) — servent
-  // à exclure l'assiduité des ENFANTS (Aiki Baby / Jeunes) pendant ces
-  // périodes ; les séniors/adultes ne sont pas concernés.
-  const breaks = childBreakRanges(officialHolidays, new Date(season.start).getFullYear());
-  // Une session de cours enfant tombant en vacances est exclue des stats
-  // (elle ne devrait pas exister, mais c'est un garde-fou).
-  const isExcludedChildSession = (s) => isChildGroupId(s._group) && inAnyRange(s._ms, breaks);
+  const seasonSY = new Date(season.start).getFullYear();
+  // Vacances scolaires exclues de l'assiduité, DIFFÉRENTES selon le groupe :
+  // - Enfants (Aiki Baby / Jeunes) : TOUTES les vacances (le club ferme ces
+  //   cours à chaque période scolaire).
+  // - Séniors / adultes : SEULEMENT Noël et été (le club ferme complètement),
+  //   mais ils ont cours pendant Toussaint / Hiver / Printemps / Ascension.
+  const isBigBreak = (label) => {
+    const l = (label || "").toLowerCase();
+    return l.includes("noël") || l.includes("noel") || l.includes("été") || l.includes("ete");
+  };
+  const childBreaks = childBreakRanges(officialHolidays, seasonSY);
+  const adultBreaks = childBreaks.filter((r) => isBigBreak(r.label));
+  const breaksFor = (gid) => (isChildGroupId(gid) ? childBreaks : adultBreaks);
+  // Une session tombant dans une période exclue pour SON groupe est retirée
+  // des stats (garde-fou : il ne devrait pas y avoir de cours ces jours-là).
+  const isExcludedSession = (s) => s._group && inAnyRange(s._ms, breaksFor(s._group));
 
   // ---- Prêts à passer un grade ----
   const ready = members
@@ -4416,7 +4432,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   const datedSessions = sessions
     .map((s) => ({ ...s, _ms: timestampMillis(s.date), _group: courseGroup(s.courseTitle) }))
     .filter((s) => s._ms > 0 && s._ms >= season.start && s._ms <= season.end)
-    .filter((s) => !isExcludedChildSession(s));
+    .filter((s) => !isExcludedSession(s));
 
   // Présence agrégée sur une liste de sessions : présents uniques + taux.
   function presenceOver(list) {
@@ -4496,17 +4512,16 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
       .slice(0, 5);
   const ABSENCE_MIN_DAYS = 15;
   const absentFor = (gid) => {
-    const isChild = isChildGroupId(gid);
+    const gBreaks = breaksFor(gid); // enfants : toutes vacances · adultes : Noël + été
     const out = [];
     for (const st of memberStats.values()) {
       if (memberGroup(st.member) !== gid) continue;
       const createdMs = timestampMillis(st.member.createdAt);
       const ref = st.lastSeen || createdMs;
-      // Jours d'absence effectifs. Pour les enfants (Aiki Baby / Jeunes) on
-      // exclut les vacances scolaires : pas d'alerte pendant/juste après les
-      // vacances, puisqu'il n'y a pas cours. Séniors/adultes : jours réels.
-      const days = isChild ? daysExcludingBreaks(ref, now, breaks) : Math.max(0, Math.floor((now - ref) / ONE_DAY));
-      const sinceCreated = isChild ? daysExcludingBreaks(createdMs, now, breaks) : Math.max(0, Math.floor((now - createdMs) / ONE_DAY));
+      // Jours d'absence effectifs, en excluant les vacances propres au groupe
+      // (pas d'alerte pendant/juste après une période où il n'y a pas cours).
+      const days = daysExcludingBreaks(ref, now, gBreaks);
+      const sinceCreated = daysExcludingBreaks(createdMs, now, gBreaks);
       if (sinceCreated < ABSENCE_MIN_DAYS) continue; // inscrit trop récemment
       if (days < ABSENCE_MIN_DAYS) continue;         // vu assez récemment
       const name = `${st.member.firstName || ""} ${st.member.lastName || ""}`.trim();
