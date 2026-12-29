@@ -132,7 +132,7 @@ export function useAllMembers() {
   return list;
 }
 
-export async function createOrUpdateMember(licenseNum, { firstName, lastName, grade, gradeObtainedAt, birthYM, practiceLocations, group }) {
+export async function createOrUpdateMember(licenseNum, { firstName, lastName, grade, gradeObtainedAt, birthYM, practiceLocations, group, contact }) {
   if (!firebaseEnabled) return null;
   const id = String(licenseNum).trim();
   const ref = doc(db, "members", id);
@@ -150,6 +150,9 @@ export async function createOrUpdateMember(licenseNum, { firstName, lastName, gr
     // manuelle ; null pour repasser en automatique (déduit de l'âge).
     if (typeof group === "string") patch.group = group;
     else if (group === null) patch.group = null;
+    // contact : téléphone (élève ou parent) pour la relance en 1 tap.
+    if (typeof contact === "string") patch.contact = contact.trim();
+    else if (contact === null) patch.contact = null;
     if (Object.keys(patch).length === 0) return null;
     return setDoc(ref, patch, { merge: true });
   }
@@ -161,6 +164,7 @@ export async function createOrUpdateMember(licenseNum, { firstName, lastName, gr
     gradeHistory: [],
     birthYM: typeof birthYM === "string" ? birthYM : null,
     group: typeof group === "string" ? group : null,
+    contact: typeof contact === "string" ? contact.trim() : null,
     // Par défaut : aucun lieu coché → on tag le dojo pour rester permissif
     // tant que le prof n'a pas tranché.
     practiceLocations: Array.isArray(practiceLocations) && practiceLocations.length > 0

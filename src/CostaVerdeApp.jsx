@@ -2269,16 +2269,16 @@ export default function CostaVerdeApp() {
         <GradePickerModal
           member={memberEdit}
           onClose={() => setMemberEdit(null)}
-          onSave={async ({ grade, obtainedAt, birthYM, practiceLocations, manualBadges, firstName, lastName, newLicence, group }) => {
+          onSave={async ({ grade, obtainedAt, birthYM, practiceLocations, manualBadges, firstName, lastName, newLicence, group, contact }) => {
             // 1) Changement de licence d'abord — recrée la fiche sous le
             //    nouvel id (peut lever "licence-taken", remontée à la modale).
             let targetId = memberEdit.id;
             if (newLicence && newLicence !== targetId) {
               targetId = await changeMemberLicence(memberEdit.id, newLicence);
             }
-            // 2) Identité + groupe (merge sur la fiche cible).
-            if (firstName !== undefined || lastName !== undefined || group !== undefined) {
-              await createOrUpdateMember(targetId, { firstName, lastName, group });
+            // 2) Identité + groupe + contact (merge sur la fiche cible).
+            if (firstName !== undefined || lastName !== undefined || group !== undefined || contact !== undefined) {
+              await createOrUpdateMember(targetId, { firstName, lastName, group, contact });
             }
             // 3) Grade / dates / badges.
             await assignGrade(targetId, grade, obtainedAt, birthYM, practiceLocations);
@@ -3471,6 +3471,8 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
   const [licence, setLicence] = useState(member?.id || "");
   // Groupe / cours : "" = automatique (déduit de l'âge), sinon override.
   const [group, setGroup] = useState(member?.group || "");
+  // Contact (téléphone élève/parent) — sert à la relance en 1 tap.
+  const [contact, setContact] = useState(member?.contact || "");
   const [saveError, setSaveError] = useState(null);
   // Lieux de pratique : fallback "tout le club" si le champ n'existe pas
   // encore (anciennes fiches). Le prof peut toujours retirer / ajouter.
@@ -3504,8 +3506,9 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
   const lastNameChanged = lastName.trim() !== (member?.lastName || "");
   const licenceChanged = licence.trim() !== String(member?.id || "");
   const groupChanged = (group || "") !== (member?.group || "");
+  const contactChanged = contact.trim() !== (member?.contact || "");
   const dirty = gradeChanged || dateChanged || birthChanged || locationsChanged || manualChanged
-    || firstNameChanged || lastNameChanged || licenceChanged || groupChanged;
+    || firstNameChanged || lastNameChanged || licenceChanged || groupChanged || contactChanged;
 
   const cat = ageCategory(birthYM);
   const yrs = ageInYears(birthYM);
@@ -3540,6 +3543,7 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
         lastName: lastNameChanged ? lastName.trim() : undefined,
         newLicence: licenceChanged ? licence.trim() : undefined,
         group: groupChanged ? (group || null) : undefined,
+        contact: contactChanged ? (contact.trim() || null) : undefined,
       });
     } catch (err) {
       console.error("member save failed:", err);
@@ -3611,6 +3615,21 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
               La fiche sera déplacée sous le n° <strong>{licence.trim() || "—"}</strong>.
             </div>
           )}
+          <label className="text-[10px] font-semibold text-ink-muted uppercase tracking-section block mt-2.5 mb-1">
+            Téléphone (élève ou parent)
+          </label>
+          <input
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+            type="tel"
+            inputMode="tel"
+            placeholder="06 12 34 56 78 — optionnel"
+            style={{ fontSize: 16 }}
+            className="w-full border border-[rgba(34,30,24,0.12)] rounded-lg px-3 py-2.5 bg-paper-card focus:outline-none focus:border-pine"
+          />
+          <div className="text-[10.5px] text-ink-muted mt-1 leading-snug">
+            Sert à relancer en 1 tap (WhatsApp / SMS) les élèves absents depuis longtemps.
+          </div>
         </div>
 
         {/* Groupe / cours — affectation manuelle. "Auto" suit l'âge. */}
@@ -4004,6 +4023,19 @@ function AbsentsBlock({ live, groups }) {
     if (o.days >= 30) return "depuis 1 mois";
     return `depuis ${o.days} j`;
   };
+  // Message de relance pré-rempli (chaleureux, lisible par l'élève ou le parent).
+  const relanceMsg = (o) => {
+    const hi = o.firstName ? `Bonjour ${o.firstName},` : "Bonjour,";
+    return `${hi} on ne t'a pas vu(e) au dojo depuis un petit moment 🥋 Tout va bien ? On serait ravis de te retrouver bientôt sur le tatami ! — Kanjo Aïkido Isulanu`;
+  };
+  // Numéro au format international FR pour WhatsApp (06… → 336…).
+  const waNumber = (contact) => {
+    const d = (contact || "").replace(/\D/g, "");
+    if (!d) return "";
+    if (d.startsWith("0")) return "33" + d.slice(1);
+    if (d.startsWith("33")) return d;
+    return d;
+  };
   return (
     <div
       className={`mx-5 mt-3 bg-paper-card rounded-[16px] p-4 ${
@@ -4034,21 +4066,52 @@ function AbsentsBlock({ live, groups }) {
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
-                {rows.map((o) => (
-                  <div
-                    key={o.id}
-                    className="flex items-center justify-between gap-2 rounded-[10px] border border-[rgba(34,30,24,0.07)] bg-paper px-3 py-2"
-                  >
-                    <div className="text-[13px] font-semibold text-ink truncate">{o.name}</div>
+                {rows.map((o) => {
+                  const msg = encodeURIComponent(relanceMsg(o));
+                  const wa = waNumber(o.contact);
+                  const digits = (o.contact || "").replace(/\D/g, "");
+                  return (
                     <div
-                      className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                        !o.everSeen || o.days >= 30 ? "text-vermillion-500" : "text-ink-muted"
-                      }`}
+                      key={o.id}
+                      className="rounded-[10px] border border-[rgba(34,30,24,0.07)] bg-paper px-3 py-2"
                     >
-                      {fmtDuration(o)}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[13px] font-semibold text-ink truncate">{o.name}</div>
+                        <div
+                          className={`text-[11px] font-bold tabular-nums shrink-0 ${
+                            !o.everSeen || o.days >= 30 ? "text-vermillion-500" : "text-ink-muted"
+                          }`}
+                        >
+                          {fmtDuration(o)}
+                        </div>
+                      </div>
+                      {/* Relance en 1 tap */}
+                      <div className="flex items-center gap-1.5 mt-1.5">
+                        <a
+                          href={wa ? `https://wa.me/${wa}?text=${msg}` : `https://wa.me/?text=${msg}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] font-semibold text-pine border border-pine/40 rounded-full px-2.5 py-1 flex items-center gap-1"
+                        >
+                          WhatsApp
+                        </a>
+                        {digits && (
+                          <a
+                            href={`sms:${digits}?&body=${msg}`}
+                            className="text-[11px] font-semibold text-ink-soft border border-[rgba(34,30,24,0.15)] rounded-full px-2.5 py-1"
+                          >
+                            SMS
+                          </a>
+                        )}
+                        {!o.contact && (
+                          <span className="text-[10px] text-ink-muted italic">
+                            Ajoute un n° dans sa fiche pour pré-remplir le destinataire
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -4256,7 +4319,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], onOp
       const ref = st.lastSeen || createdMs;
       if (ref >= cutoff) continue;
       const name = `${st.member.firstName || ""} ${st.member.lastName || ""}`.trim();
-      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, days: Math.max(0, Math.floor((now - ref) / ONE_DAY)), everSeen: st.lastSeen > 0 });
+      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, firstName: st.member.firstName || "", contact: st.member.contact || "", days: Math.max(0, Math.floor((now - ref) / ONE_DAY)), everSeen: st.lastSeen > 0 });
     }
     return out.sort((a, b) => b.days - a.days);
   };

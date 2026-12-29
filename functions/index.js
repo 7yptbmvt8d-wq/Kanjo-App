@@ -10,6 +10,7 @@
 // mais pas de push de fond ni de tableur.
 
 const { onDocumentCreated, onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { setGlobalOptions } = require("firebase-functions/v2");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -69,6 +70,45 @@ setGlobalOptions({ region: REGION });
 
 // ───────────────────────── 1. Push FCM ─────────────────────────
 
+// Envoie une notification à tous les appareils enregistrés dans /pushTokens
+// et purge les jetons morts. Renvoie le nombre d'envois réussis.
+async function sendToAllTokens(title, body, data) {
+  const tokensSnap = await db.collection("pushTokens").get();
+  const tokens = tokensSnap.docs.map((d) => d.id);
+  if (tokens.length === 0) return 0;
+  const batches = [];
+  for (let i = 0; i < tokens.length; i += 500) batches.push(tokens.slice(i, i + 500));
+  const invalid = [];
+  let ok = 0;
+  for (const batch of batches) {
+    const res = await getMessaging().sendEachForMulticast({
+      tokens: batch,
+      notification: { title, body },
+      data: data || {},
+      webpush: {
+        notification: { icon: "/pwa-192x192.png", badge: "/pwa-64x64.png" },
+        fcmOptions: { link: "/" },
+      },
+    });
+    res.responses.forEach((r, idx) => {
+      if (r.success) ok++;
+      else {
+        const code = r.error && r.error.code;
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          invalid.push(batch[idx]);
+        }
+      }
+    });
+  }
+  await Promise.all(
+    invalid.map((t) => db.collection("pushTokens").doc(t).delete().catch(() => {})),
+  );
+  return ok;
+}
+
 exports.onAnnouncement = onDocumentCreated(
   { region: REGION, document: "announcements/{announcementId}" },
   async (event) => {
@@ -86,47 +126,40 @@ exports.onAnnouncement = onDocumentCreated(
       : "Nouvelle annonce";
     const body = String(data.body || "").slice(0, 240) || "Ouvre l'app pour en savoir plus.";
 
-    const tokensSnap = await db.collection("pushTokens").get();
-    const tokens = tokensSnap.docs.map((d) => d.id);
-    if (tokens.length === 0) return;
-
-    // FCM plafonne à 500 jetons par appel multicast.
-    const batches = [];
-    for (let i = 0; i < tokens.length; i += 500) batches.push(tokens.slice(i, i + 500));
-
-    const invalid = [];
-    for (const batch of batches) {
-      const res = await getMessaging().sendEachForMulticast({
-        tokens: batch,
-        notification: { title, body },
-        data: {
-          type: isRollCall ? "presence" : "info",
-          announcementId: event.params.announcementId,
-        },
-        webpush: {
-          notification: { icon: "/pwa-192x192.png", badge: "/pwa-64x64.png" },
-          fcmOptions: { link: "/" },
-        },
-      });
-      res.responses.forEach((r, idx) => {
-        if (!r.success) {
-          const code = r.error && r.error.code;
-          if (
-            code === "messaging/registration-token-not-registered" ||
-            code === "messaging/invalid-registration-token"
-          ) {
-            invalid.push(batch[idx]);
-          }
-        }
-      });
-    }
-
-    // Purge des jetons morts (désinstallation, permission révoquée…).
-    await Promise.all(
-      invalid.map((t) => db.collection("pushTokens").doc(t).delete().catch(() => {})),
-    );
+    await sendToAllTokens(title, body, {
+      type: isRollCall ? "presence" : "info",
+      announcementId: event.params.announcementId,
+    });
   },
 );
+
+// ─────────────── 1b. Rappel automatique des cours du jour ───────────────
+// Chaque matin (8h, heure de Paris), si un ou plusieurs cours ont lieu
+// aujourd'hui, envoie une notification de rappel à tous les appareils.
+const JOURS_FR = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+exports.courseReminder = onSchedule(
+  { schedule: "every day 08:00", timeZone: "Europe/Paris", region: REGION },
+  async () => {
+    const now = new Date();
+    // Jour de la semaine en heure de Paris.
+    const todayName = new Intl.DateTimeFormat("fr-FR", { weekday: "long", timeZone: "Europe/Paris" })
+      .format(now)
+      .toLocaleLowerCase("fr");
+    const snap = await db.collection("courses").get();
+    const today = snap.docs
+      .map((d) => d.data())
+      .filter((c) => c && c.status !== "annule" && c.status !== "a-venir")
+      .filter((c) => norm(c.day) === norm(todayName))
+      .sort((a, b) => String(a.start || "").localeCompare(String(b.start || "")));
+    if (today.length === 0) return;
+    const fmtHeure = (h) => String(h || "").replace(":", "h");
+    const liste = today.map((c) => `${c.title} ${fmtHeure(c.start)}`).join(" · ");
+    const title = today.length > 1 ? "🥋 Cours aujourd'hui" : `🥋 ${today[0].title} aujourd'hui`;
+    const body = `${liste} — à tout à l'heure au dojo !`;
+    await sendToAllTokens(title, body, { type: "reminder" });
+  },
+);
+
 
 // ─────────────────────── 2. Sync Google Sheet ───────────────────────
 
