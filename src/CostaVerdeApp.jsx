@@ -155,6 +155,44 @@ function ageCategory(birthYM) {
 // site du club : URL publique normale, envoyable par SMS/mail sans Claude.
 const BILAN_URL = "https://kanjo-aikido.web.app/bilan";
 
+// Carnet de numéros LOCAL — stocké uniquement sur l'appareil du prof
+// (localStorage), jamais dans le cloud : aucune donnée personnelle à voler
+// en base. Sert à la relance et aux SMS de groupe, envoyés depuis le
+// téléphone du prof (donc sans frais de passerelle).
+const CONTACTS_KEY = "kanjo.contacts.v1";
+const localContacts = {
+  all() {
+    try { return JSON.parse(localStorage.getItem(CONTACTS_KEY) || "{}") || {}; }
+    catch { return {}; }
+  },
+  get(id) { return this.all()[String(id)] || ""; },
+  set(id, phone) {
+    const m = this.all();
+    const p = String(phone || "").trim();
+    if (p) m[String(id)] = p; else delete m[String(id)];
+    try { localStorage.setItem(CONTACTS_KEY, JSON.stringify(m)); } catch { /* quota */ }
+  },
+  remove(id) {
+    const m = this.all();
+    delete m[String(id)];
+    try { localStorage.setItem(CONTACTS_KEY, JSON.stringify(m)); } catch { /* quota */ }
+  },
+};
+
+// iOS vs Android : séparateur de destinataires et paramètre body différents
+// dans le schéma sms:. Ouvre l'app Messages pré-remplie.
+function openGroupSms(numbers, message) {
+  const uniq = Array.from(new Set((numbers || []).map((n) => String(n).trim()).filter(Boolean)));
+  if (uniq.length === 0) return false;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const body = encodeURIComponent(message || "");
+  const joined = uniq.join(isIOS ? "," : ";");
+  window.location.href = isIOS ? `sms:${joined}&body=${body}` : `sms:${joined}?body=${body}`;
+  return true;
+}
+
+
 // Groupes pédagogiques du club (= les trois cours). L'âge donne un groupe
 // par défaut, mais le prof peut affecter un membre manuellement via
 // member.group — utile pour un enfant en avance / en retard ou un cas limite.
@@ -1421,6 +1459,7 @@ export default function CostaVerdeApp() {
   const [pointageOpen, setPointageOpen] = useState(false);
   const [stageOpen, setStageOpen] = useState(false);
   const [holidaysOpen, setHolidaysOpen] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
   const attendanceSessions = useAttendanceSessions();
   const stages = useStages();
   // Calendrier scolaire officiel (Académie de Corse), toujours à jour.
@@ -2201,6 +2240,7 @@ export default function CostaVerdeApp() {
               stages={stages}
               officialHolidays={officialHolidays}
               onManageHolidays={() => setHolidaysOpen(true)}
+              onNotify={() => setNotifyOpen(true)}
               location={location}
               onCreateProfile={() => setProfileModalOpen(true)}
               onEditMyGrade={() => member && setMemberEdit(member)}
@@ -2370,16 +2410,16 @@ export default function CostaVerdeApp() {
         <GradePickerModal
           member={memberEdit}
           onClose={() => setMemberEdit(null)}
-          onSave={async ({ grade, obtainedAt, birthYM, practiceLocations, manualBadges, firstName, lastName, newLicence, group, contact }) => {
+          onSave={async ({ grade, obtainedAt, birthYM, practiceLocations, manualBadges, firstName, lastName, newLicence, group }) => {
             // 1) Changement de licence d'abord — recrée la fiche sous le
             //    nouvel id (peut lever "licence-taken", remontée à la modale).
             let targetId = memberEdit.id;
             if (newLicence && newLicence !== targetId) {
               targetId = await changeMemberLicence(memberEdit.id, newLicence);
             }
-            // 2) Identité + groupe + contact (merge sur la fiche cible).
-            if (firstName !== undefined || lastName !== undefined || group !== undefined || contact !== undefined) {
-              await createOrUpdateMember(targetId, { firstName, lastName, group, contact });
+            // 2) Identité + groupe (le téléphone reste LOCAL, pas dans le cloud).
+            if (firstName !== undefined || lastName !== undefined || group !== undefined) {
+              await createOrUpdateMember(targetId, { firstName, lastName, group });
             }
             // 3) Grade / dates / badges.
             await assignGrade(targetId, grade, obtainedAt, birthYM, practiceLocations);
@@ -2426,6 +2466,10 @@ export default function CostaVerdeApp() {
 
       {holidaysOpen && (
         <HolidaysModal officialHolidays={officialHolidays} onClose={() => setHolidaysOpen(false)} />
+      )}
+
+      {notifyOpen && (
+        <NotifyModal members={allMembers.filter((m) => !isProfMember(m) && !m.leftAt)} onClose={() => setNotifyOpen(false)} />
       )}
     </div>
   );
@@ -2493,7 +2537,106 @@ function HolidaysModal({ officialHolidays = [], onClose }) {
   );
 }
 
+function NotifyModal({ members, onClose }) {
+  const [groupId, setGroupId] = useState("all");
+  const [message, setMessage] = useState("");
+  const groupOpts = [{ id: "all", label: "Tout le club" }, ...GROUPS.map((g) => ({ id: g.id, label: g.label }))];
+  const inGroup = (m) => (groupId === "all" ? true : memberGroup(m) === groupId);
+  const target = (members || []).filter(inGroup);
+  const withNum = target.map((m) => localContacts.get(m.id)).filter(Boolean);
+  const templates = [
+    { k: "Planning", t: "Kanjo Aïkido — changement de planning : " },
+    { k: "Stage", t: "Kanjo Aïkido — stage : " },
+    { k: "Info", t: "Kanjo Aïkido — info : " },
+  ];
+  const canSend = withNum.length > 0 && message.trim().length > 0;
+  function send() {
+    if (!canSend) return;
+    if (openGroupSms(withNum, message.trim())) onClose();
+  }
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-night/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-[max(env(safe-area-inset-top),1rem)] sm:pt-4 animate-fade-in overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-paper-card w-full max-w-sm rounded-[20px] shadow-device border border-[rgba(201,162,77,0.15)] p-5 animate-slide-up"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[10.5px] font-bold tracking-section text-gold uppercase">Mode prof</div>
+            <div className="font-serif text-[18px] font-semibold text-ink leading-tight mt-1">Prévenir par SMS</div>
+          </div>
+          <button onClick={onClose} className="shrink-0 w-8 h-8 rounded-full bg-paper border border-[rgba(201,162,77,0.15)] flex items-center justify-center">
+            <X size={15} className="text-ink-soft" />
+          </button>
+        </div>
+
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-1.5">Groupe concerné</div>
+        <div className="flex flex-wrap gap-1.5">
+          {groupOpts.map((o) => {
+            const active = groupId === o.id;
+            return (
+              <button
+                key={o.id}
+                type="button"
+                onClick={() => setGroupId(o.id)}
+                className={`text-[12px] font-semibold rounded-full px-3 py-1.5 border transition-colors ${active ? "bg-pine text-paper border-pine shadow-card" : "bg-paper-card text-ink-soft border-[rgba(201,162,77,0.2)]"}`}
+              >
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-1.5">Type (pré-remplit le message)</div>
+        <div className="flex flex-wrap gap-1.5">
+          {templates.map((t) => (
+            <button
+              key={t.k}
+              type="button"
+              onClick={() => setMessage(t.t)}
+              className="text-[12px] font-semibold rounded-full px-3 py-1.5 border border-gold/40 text-gold bg-paper-card"
+            >
+              {t.k}
+            </button>
+          ))}
+        </div>
+
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          rows={4}
+          placeholder="Ton message… (ex. Cours Enfants de mercredi annulé, reprise mercredi prochain.)"
+          style={{ fontSize: 16 }}
+          className="mt-3 w-full border border-[rgba(201,162,77,0.2)] rounded-lg px-3 py-2.5 bg-paper focus:outline-none focus:border-pine leading-snug"
+        />
+
+        <div className="mt-2 text-[11.5px] text-ink-soft">
+          {withNum.length > 0
+            ? <><strong className="text-pine">{withNum.length}</strong> destinataire{withNum.length > 1 ? "s" : ""} (sur {target.length} du groupe) avec un numéro enregistré.</>
+            : <span className="text-vermillion-500">Aucun numéro enregistré pour ce groupe — ajoute-les dans les fiches (onglet Membres).</span>}
+        </div>
+
+        <button
+          type="button"
+          onClick={send}
+          disabled={!canSend}
+          className="mt-3 w-full text-[13px] font-semibold text-paper bg-pine rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card disabled:opacity-50"
+        >
+          <Megaphone size={15} /> Ouvrir Messages{withNum.length > 0 ? ` (${withNum.length})` : ""}
+        </button>
+        <div className="text-[10.5px] text-ink-muted mt-2 leading-snug">
+          🔒 Les numéros ne quittent jamais cet appareil. Le SMS part depuis <strong className="text-ink-soft">ton téléphone</strong> (ton forfait) — vérifie / ajuste avant d'appuyer sur Envoyer.
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSave, onClose }) {
+
   const [licence, setLicence] = useState(initialLicence || "");
   const [firstName, setFirstName] = useState(initialFirstName || "");
   const [lastName, setLastName] = useState(initialLastName || "");
@@ -3639,7 +3782,7 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
   // Groupe / cours : "" = automatique (déduit de l'âge), sinon override.
   const [group, setGroup] = useState(member?.group || "");
   // Contact (téléphone élève/parent) — sert à la relance en 1 tap.
-  const [contact, setContact] = useState(member?.contact || "");
+  const [contact, setContact] = useState(() => localContacts.get(member?.id));
   const [saveError, setSaveError] = useState(null);
   // Lieux de pratique : fallback "tout le club" si le champ n'existe pas
   // encore (anciennes fiches). Le prof peut toujours retirer / ajouter.
@@ -3673,7 +3816,7 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
   const lastNameChanged = lastName.trim() !== (member?.lastName || "");
   const licenceChanged = licence.trim() !== String(member?.id || "");
   const groupChanged = (group || "") !== (member?.group || "");
-  const contactChanged = contact.trim() !== (member?.contact || "");
+  const contactChanged = contact.trim() !== localContacts.get(member?.id);
   const dirty = gradeChanged || dateChanged || birthChanged || locationsChanged || manualChanged
     || firstNameChanged || lastNameChanged || licenceChanged || groupChanged || contactChanged;
 
@@ -3710,7 +3853,6 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
         lastName: lastNameChanged ? lastName.trim() : undefined,
         newLicence: licenceChanged ? licence.trim() : undefined,
         group: groupChanged ? (group || null) : undefined,
-        contact: contactChanged ? (contact.trim() || null) : undefined,
       });
     } catch (err) {
       console.error("member save failed:", err);
@@ -3721,6 +3863,13 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
       );
       setBusy(false);
       return;
+    }
+    // Téléphone : stocké LOCALEMENT uniquement (jamais dans le cloud), sous
+    // la licence (nouvelle si elle a changé).
+    if (contactChanged) {
+      const newId = licence.trim();
+      localContacts.set(newId, contact.trim());
+      if (licenceChanged && member?.id && member.id !== newId) localContacts.remove(member.id);
     }
     setBusy(false);
   }
@@ -3812,7 +3961,7 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
             )}
           </div>
           <div className="text-[10.5px] text-ink-muted mt-1 leading-snug">
-            Sert à relancer en 1 tap (WhatsApp / SMS) les élèves absents depuis longtemps.
+            🔒 Stocké <strong className="text-ink-soft">sur cet appareil uniquement</strong> (jamais en ligne). Sert à la relance et aux SMS de groupe.
           </div>
         </div>
 
@@ -4357,7 +4506,7 @@ function GradeBreakdown({ label, total, counts }) {
   );
 }
 
-function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, officialHolidays = [], onManageHolidays, onOpenPointage, onOpenStage }) {
+function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, officialHolidays = [], onManageHolidays, onNotify, onOpenPointage, onOpenStage }) {
   // Les adhérents partis sont exclus des statistiques (effectif, présence,
   // classements). Leur historique reste dans le Google Sheet.
   const members = allAdherents.filter((m) => !m.leftAt);
@@ -4525,7 +4674,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
       if (sinceCreated < ABSENCE_MIN_DAYS) continue; // inscrit trop récemment
       if (days < ABSENCE_MIN_DAYS) continue;         // vu assez récemment
       const name = `${st.member.firstName || ""} ${st.member.lastName || ""}`.trim();
-      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, firstName: st.member.firstName || "", contact: st.member.contact || "", days, everSeen: st.lastSeen > 0 });
+      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, firstName: st.member.firstName || "", contact: localContacts.get(st.member.id), days, everSeen: st.lastSeen > 0 });
     }
     return out.sort((a, b) => b.days - a.days);
   };
@@ -4692,6 +4841,27 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           </button>
         </div>
       </div>
+
+      {/* Prévenir un groupe par SMS (depuis le téléphone du prof, gratuit). */}
+      <div className="px-5 mt-3">
+        <button
+          type="button"
+          onClick={onNotify}
+          className="w-full bg-paper-card border border-gold/30 rounded-[16px] px-4 py-3 flex items-center gap-3 shadow-card active:scale-[0.99] transition-transform"
+        >
+          <div className="w-9 h-9 rounded-full bg-gold/15 border border-gold/30 flex items-center justify-center shrink-0">
+            <Megaphone size={16} className="text-gold" />
+          </div>
+          <div className="flex-1 min-w-0 text-left">
+            <div className="font-serif text-[15px] font-semibold text-ink leading-tight">Prévenir par SMS</div>
+            <div className="text-[11.5px] text-ink-muted leading-snug">
+              Changement de planning, stage, info — au groupe concerné.
+            </div>
+          </div>
+          <div className="text-[16px] text-gold shrink-0">›</div>
+        </button>
+      </div>
+
       <div className="px-5 mt-7">
         <div className="flex items-baseline justify-between mb-3">
           <div className="text-[10.5px] font-bold tracking-seal text-gold uppercase">
@@ -6061,6 +6231,7 @@ function DashboardTab({
   stages,
   officialHolidays,
   onManageHolidays,
+  onNotify,
   location,
   onCreateProfile,
   onEditMyGrade,
@@ -6100,6 +6271,7 @@ function DashboardTab({
           profName={profName}
           officialHolidays={officialHolidays}
           onManageHolidays={onManageHolidays}
+          onNotify={onNotify}
           onOpenPointage={onOpenPointage}
           onOpenStage={onOpenStage}
         />
