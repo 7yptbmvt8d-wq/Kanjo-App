@@ -327,6 +327,38 @@ export async function deleteAttendance(sessionId) {
   return deleteDoc(doc(db, "attendance", String(sessionId)));
 }
 
+// ---- Vacances scolaires (exclusion d'assiduité des enfants) ----
+
+// Périodes saisies manuellement par le prof (Toussaint, hiver, printemps…).
+// Noël et été sont gérés automatiquement côté app. start/end = timestamps.
+export function useHolidays() {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    if (!firebaseEnabled) return undefined;
+    return onSnapshot(
+      collection(db, "holidays"),
+      (snap) => setList(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (err) => console.error("holidays snapshot error:", err),
+    );
+  }, []);
+  return list;
+}
+
+export async function addHoliday({ start, end, label }) {
+  if (!firebaseEnabled) return null;
+  return addDoc(collection(db, "holidays"), {
+    start: start instanceof Date ? start : null,
+    end: end instanceof Date ? end : null,
+    label: String(label || "").trim() || "Vacances scolaires",
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function deleteHoliday(id) {
+  if (!firebaseEnabled) return null;
+  return deleteDoc(doc(db, "holidays", String(id)));
+}
+
 // ---- Stages ----
 
 export function useStages(limitN = 200) {

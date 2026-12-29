@@ -78,6 +78,9 @@ import {
   uploadStageAffiche,
   useAllMembers,
   useAttendanceSessions,
+  useHolidays,
+  addHoliday,
+  deleteHoliday,
   useMember,
   usePresenceAggregates,
   usePresenceResponses,
@@ -330,6 +333,48 @@ function startOfWeekMs(ms) {
   d.setDate(d.getDate() - dow);
   return d.getTime();
 }
+
+// ── Vacances scolaires (exclusion d'assiduité des enfants) ──────────────
+// Les cours Aiki Baby et Jeunes s'arrêtent pendant les vacances scolaires ;
+// les séniors/adultes continuent. On exclut donc ces périodes de l'assiduité
+// des enfants seulement. Noël et été sont intégrés automatiquement ; les
+// autres (Toussaint, hiver, printemps…) sont ajoutés à la main par le prof.
+const CHILD_GROUP_IDS = new Set(["aiki-baby", "jeunes"]);
+const isChildGroupId = (gid) => CHILD_GROUP_IDS.has(gid);
+
+// Vacances Noël + été intégrées pour la saison démarrant l'année `sy`
+// (1er sept année sy → 31 août année sy+1). Dates approximatives, le prof
+// peut ajouter des périodes précises en plus.
+function builtinChildBreaks(sy) {
+  return [
+    { start: new Date(sy, 11, 20, 0, 0, 0).getTime(), end: new Date(sy + 1, 0, 5, 23, 59, 59).getTime(), label: "Vacances de Noël", builtin: true },
+    { start: new Date(sy + 1, 6, 5, 0, 0, 0).getTime(), end: new Date(sy + 1, 7, 31, 23, 59, 59).getTime(), label: "Vacances d'été", builtin: true },
+  ];
+}
+
+// Fusionne les vacances intégrées (pour la saison en cours) et celles
+// saisies manuellement (docs Firestore {start,end,label}).
+function childBreakRanges(manualHolidays, seasonStartYear) {
+  const manual = (manualHolidays || [])
+    .map((h) => ({ start: timestampMillis(h.start), end: timestampMillis(h.end), label: h.label || "Vacances scolaires", id: h.id }))
+    .filter((r) => r.start > 0 && r.end > 0);
+  return [...builtinChildBreaks(seasonStartYear), ...manual];
+}
+
+const inAnyRange = (ms, ranges) => (ranges || []).some((r) => ms >= r.start && ms <= r.end);
+
+// Nombre de jours entre deux instants en EXCLUANT les jours de vacances.
+function daysExcludingBreaks(fromMs, toMs, ranges) {
+  const DAY = 86400000;
+  let total = Math.max(0, Math.floor((toMs - fromMs) / DAY));
+  for (const r of ranges || []) {
+    const s = Math.max(fromMs, r.start);
+    const e = Math.min(toMs, r.end);
+    if (e > s) total -= Math.floor((e - s) / DAY);
+  }
+  return Math.max(0, total);
+}
+
 
 // Audience d'un cours : déduit du titre, pour filtrer la liste de pointage.
 // "all" = tout adhérent · "adultes" = ≥ ADULT_AGE_THRESHOLD · "enfants" = < seuil.
@@ -1330,8 +1375,10 @@ export default function CostaVerdeApp() {
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [pointageOpen, setPointageOpen] = useState(false);
   const [stageOpen, setStageOpen] = useState(false);
+  const [holidaysOpen, setHolidaysOpen] = useState(false);
   const attendanceSessions = useAttendanceSessions();
   const stages = useStages();
+  const holidays = useHolidays();
 
   // Prof identity comes from the PIN gate (or is null = adhérent mode).
   // When the gate isn't configured (no env vars), profMode stays a free
@@ -2105,6 +2152,8 @@ export default function CostaVerdeApp() {
               announcements={announcements}
               attendanceSessions={attendanceSessions}
               stages={stages}
+              holidays={holidays}
+              onManageHolidays={() => setHolidaysOpen(true)}
               location={location}
               onCreateProfile={() => setProfileModalOpen(true)}
               onEditMyGrade={() => member && setMemberEdit(member)}
@@ -2327,6 +2376,123 @@ export default function CostaVerdeApp() {
           onSave={() => setStageOpen(false)}
         />
       )}
+
+      {holidaysOpen && (
+        <HolidaysModal holidays={holidays} onClose={() => setHolidaysOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+function HolidaysModal({ holidays, onClose }) {
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const sorted = [...(holidays || [])].sort((a, b) => timestampMillis(a.start) - timestampMillis(b.start));
+  const fmt = (v) => {
+    const ms = timestampMillis(v);
+    return ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "2-digit" }) : "—";
+  };
+  async function add() {
+    setErr(null);
+    if (!start || !end) { setErr("Indique une date de début et de fin."); return; }
+    const s = new Date(`${start}T00:00:00`);
+    const e = new Date(`${end}T23:59:59`);
+    if (e < s) { setErr("La date de fin doit être après le début."); return; }
+    setBusy(true);
+    try {
+      await addHoliday({ start: s, end: e, label });
+      setStart(""); setEnd(""); setLabel("");
+    } catch { setErr("Échec de l'enregistrement."); }
+    finally { setBusy(false); }
+  }
+  async function remove(id) {
+    if (!window.confirm("Supprimer cette période de vacances ?")) return;
+    try { await deleteHoliday(id); } catch { /* ignore */ }
+  }
+  const field = "w-full border border-[rgba(201,162,77,0.2)] rounded-lg px-3 py-2.5 bg-paper focus:outline-none focus:border-pine";
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-night/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-[max(env(safe-area-inset-top),1rem)] sm:pt-4 animate-fade-in overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-paper-card w-full max-w-sm rounded-[20px] shadow-device border border-[rgba(201,162,77,0.15)] p-5 animate-slide-up"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[10.5px] font-bold tracking-section text-gold uppercase">Mode prof</div>
+            <div className="font-serif text-[18px] font-semibold text-ink leading-tight mt-1">Vacances scolaires</div>
+          </div>
+          <button onClick={onClose} className="shrink-0 w-8 h-8 rounded-full bg-paper border border-[rgba(201,162,77,0.15)] flex items-center justify-center">
+            <X size={15} className="text-ink-soft" />
+          </button>
+        </div>
+        <div className="text-[12px] text-ink-soft mt-2 leading-snug">
+          Pendant ces périodes, l'assiduité des <strong className="text-ink">Aiki Baby</strong> et <strong className="text-ink">Jeunes</strong> n'est pas comptée (pas de cours). Les <strong className="text-ink">séniors / adultes</strong> ne sont pas concernés.
+        </div>
+
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Intégrées (automatiques)</div>
+        <div className="flex flex-col gap-1.5">
+          {["Vacances de Noël", "Vacances d'été"].map((l) => (
+            <div key={l} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
+              <span className="text-[13px]">🏖️</span>
+              <div className="text-[13px] text-ink flex-1">{l}</div>
+              <div className="text-[10.5px] text-ink-muted">auto</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Périodes ajoutées</div>
+        {sorted.length === 0 ? (
+          <div className="text-[11.5px] text-ink-muted italic px-1 py-1">Aucune — ajoute la Toussaint, l'hiver, le printemps… ci-dessous.</div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {sorted.map((h) => (
+              <div key={h.id} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-semibold text-ink truncate">{h.label || "Vacances scolaires"}</div>
+                  <div className="text-[11px] text-ink-muted tabular-nums">{fmt(h.start)} → {fmt(h.end)}</div>
+                </div>
+                <button type="button" onClick={() => remove(h.id)} className="shrink-0 text-vermillion-500 border border-vermillion-200 rounded-full px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1">
+                  <Trash2 size={11} /> Suppr.
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-4 p-3 rounded-[14px] bg-paper border border-[rgba(201,162,77,0.12)]">
+          <div className="text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-2">Ajouter une période</div>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nom (ex. Toussaint)" style={{ fontSize: 16 }} className={field} />
+          <div className="grid grid-cols-2 gap-2 mt-2">
+            <div>
+              <label className="text-[10px] text-ink-muted block mb-1">Début</label>
+              <input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ fontSize: 16 }} className={field} />
+            </div>
+            <div>
+              <label className="text-[10px] text-ink-muted block mb-1">Fin</label>
+              <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} style={{ fontSize: 16 }} className={field} />
+            </div>
+          </div>
+          {err && <div className="text-[11.5px] text-vermillion-500 mt-2">{err}</div>}
+          <button
+            type="button"
+            onClick={add}
+            disabled={busy}
+            className="mt-3 w-full text-[12.5px] font-semibold text-paper bg-pine rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card disabled:opacity-50"
+          >
+            <Plus size={14} /> {busy ? "Ajout…" : "Ajouter la période"}
+          </button>
+        </div>
+
+        <div className="flex justify-end mt-4">
+          <button type="button" onClick={onClose} className="text-[12.5px] font-semibold text-ink-soft px-3 py-2">Fermer</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -4195,7 +4361,7 @@ function GradeBreakdown({ label, total, counts }) {
   );
 }
 
-function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, onOpenPointage, onOpenStage }) {
+function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, holidays = [], onManageHolidays, onOpenPointage, onOpenStage }) {
   // Les adhérents partis sont exclus des statistiques (effectif, présence,
   // classements). Leur historique reste dans le Google Sheet.
   const members = allAdherents.filter((m) => !m.leftAt);
@@ -4217,6 +4383,13 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   // Saison FFAB en cours (1er sept → 31 août) : tous les KPIs de présence y
   // sont scopés et repartent à zéro au 1er septembre.
   const season = currentSeasonRange(new Date(now));
+  // Vacances scolaires (Noël + été intégrés + périodes manuelles) — servent
+  // à exclure l'assiduité des ENFANTS (Aiki Baby / Jeunes) pendant ces
+  // périodes ; les séniors/adultes ne sont pas concernés.
+  const breaks = childBreakRanges(holidays, new Date(season.start).getFullYear());
+  // Une session de cours enfant tombant en vacances est exclue des stats
+  // (elle ne devrait pas exister, mais c'est un garde-fou).
+  const isExcludedChildSession = (s) => isChildGroupId(s._group) && inAnyRange(s._ms, breaks);
 
   // ---- Prêts à passer un grade ----
   const ready = members
@@ -4253,7 +4426,8 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   // ---- Sessions datées de la saison (+ groupe ciblé déduit du titre) ----
   const datedSessions = sessions
     .map((s) => ({ ...s, _ms: timestampMillis(s.date), _group: courseGroup(s.courseTitle) }))
-    .filter((s) => s._ms > 0 && s._ms >= season.start && s._ms <= season.end);
+    .filter((s) => s._ms > 0 && s._ms >= season.start && s._ms <= season.end)
+    .filter((s) => !isExcludedChildSession(s));
 
   // Présence agrégée sur une liste de sessions : présents uniques + taux.
   function presenceOver(list) {
@@ -4333,16 +4507,21 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
       .slice(0, 5);
   const ABSENCE_MIN_DAYS = 15;
   const absentFor = (gid) => {
-    const cutoff = now - ABSENCE_MIN_DAYS * ONE_DAY;
+    const isChild = isChildGroupId(gid);
     const out = [];
     for (const st of memberStats.values()) {
       if (memberGroup(st.member) !== gid) continue;
       const createdMs = timestampMillis(st.member.createdAt);
-      if (createdMs > cutoff) continue;
       const ref = st.lastSeen || createdMs;
-      if (ref >= cutoff) continue;
+      // Jours d'absence effectifs. Pour les enfants (Aiki Baby / Jeunes) on
+      // exclut les vacances scolaires : pas d'alerte pendant/juste après les
+      // vacances, puisqu'il n'y a pas cours. Séniors/adultes : jours réels.
+      const days = isChild ? daysExcludingBreaks(ref, now, breaks) : Math.max(0, Math.floor((now - ref) / ONE_DAY));
+      const sinceCreated = isChild ? daysExcludingBreaks(createdMs, now, breaks) : Math.max(0, Math.floor((now - createdMs) / ONE_DAY));
+      if (sinceCreated < ABSENCE_MIN_DAYS) continue; // inscrit trop récemment
+      if (days < ABSENCE_MIN_DAYS) continue;         // vu assez récemment
       const name = `${st.member.firstName || ""} ${st.member.lastName || ""}`.trim();
-      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, firstName: st.member.firstName || "", contact: st.member.contact || "", days: Math.max(0, Math.floor((now - ref) / ONE_DAY)), everSeen: st.lastSeen > 0 });
+      out.push({ id: st.member.id, name: name || `Licence ${st.member.id}`, firstName: st.member.firstName || "", contact: st.member.contact || "", days, everSeen: st.lastSeen > 0 });
     }
     return out.sort((a, b) => b.days - a.days);
   };
@@ -4607,6 +4786,24 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
         profName={profName}
         groups={shownGroups.map((d) => ({ label: d.g.label, rows: absentFor(d.g.id) }))}
       />
+
+      {/* Vacances scolaires — exclues de l'assiduité des enfants. */}
+      <div className="px-5 mt-3">
+        <button
+          type="button"
+          onClick={onManageHolidays}
+          className="w-full bg-paper-card border border-[rgba(201,162,77,0.2)] rounded-[14px] px-4 py-2.5 flex items-center gap-2.5 text-left active:scale-[0.99] transition-transform"
+        >
+          <span className="text-[14px]">🏖️</span>
+          <div className="flex-1 min-w-0">
+            <div className="text-[12.5px] font-semibold text-ink leading-tight">Vacances scolaires</div>
+            <div className="text-[10.5px] text-ink-muted leading-snug">
+              Exclues de l'assiduité des enfants · Noël + été intégrés{holidays.length > 0 ? ` · ${holidays.length} période${holidays.length > 1 ? "s" : ""} ajoutée${holidays.length > 1 ? "s" : ""}` : ""}
+            </div>
+          </div>
+          <div className="text-[15px] text-gold shrink-0">›</div>
+        </button>
+      </div>
 
       {/* ───────── Évolution ───────── */}
       <div className="px-5 mt-9">
@@ -5858,6 +6055,8 @@ function DashboardTab({
   announcements,
   attendanceSessions,
   stages,
+  holidays,
+  onManageHolidays,
   location,
   onCreateProfile,
   onEditMyGrade,
@@ -5895,6 +6094,8 @@ function DashboardTab({
           sessions={attendanceSessions}
           stages={stages}
           profName={profName}
+          holidays={holidays}
+          onManageHolidays={onManageHolidays}
           onOpenPointage={onOpenPointage}
           onOpenStage={onOpenStage}
         />
