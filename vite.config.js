@@ -43,7 +43,7 @@ export default defineConfig({
         // Le logo source 2048² (1,7 Mo) n'est jamais affiché dans l'app
         // (seules les icônes PWA dérivées le sont) — inutile de l'alourdir
         // le précache / l'installation du service worker.
-        globIgnores: ["**/branding/logo-kanjo.png"],
+        globIgnores: ["**/branding/logo-kanjo.png", "bilan.html"],
       },
       devOptions: {
         enabled: true,
