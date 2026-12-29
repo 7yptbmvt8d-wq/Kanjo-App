@@ -44,6 +44,10 @@ export default defineConfig({
         // (seules les icônes PWA dérivées le sont) — inutile de l'alourdir
         // le précache / l'installation du service worker.
         globIgnores: ["**/branding/logo-kanjo.png", "bilan.html"],
+        // /bilan est une vraie page séparée (pas une route de l'app) : on
+        // l'exclut du fallback SPA, sinon le service worker renvoie l'app à
+        // sa place et la page ne s'ouvre pas dans l'app installée (iPhone).
+        navigateFallbackDenylist: [/^\/bilan/],
       },
       devOptions: {
         enabled: true,
