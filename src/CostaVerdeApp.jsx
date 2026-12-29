@@ -151,9 +151,9 @@ function ageCategory(birthYM) {
   return a < ADULT_AGE_THRESHOLD ? "enfant" : "adulte";
 }
 
-// Page « Bilan du club » partageable (agrégats sans noms), ouverte depuis le
-// dashboard prof. Snapshot régénérable sur demande.
-const BILAN_URL = "https://claude.ai/artifact/SVVWNorTanXsHQ7RyWdVE9";
+// Page « Bilan du club » partageable (agrégats sans noms), hébergée sur le
+// site du club : URL publique normale, envoyable par SMS/mail sans Claude.
+const BILAN_URL = "https://kanjo-aikido.web.app/bilan";
 
 // Groupes pédagogiques du club (= les trois cours). L'âge donne un groupe
 // par défaut, mais le prof peut affecter un membre manuellement via
@@ -3623,15 +3623,32 @@ function GradePickerModal({ member, onSave, onLeave, onClose }) {
           <label className="text-[10px] font-semibold text-ink-muted uppercase tracking-section block mt-2.5 mb-1">
             Téléphone (élève ou parent)
           </label>
-          <input
-            value={contact}
-            onChange={(e) => setContact(e.target.value)}
-            type="tel"
-            inputMode="tel"
-            placeholder="06 12 34 56 78 — optionnel"
-            style={{ fontSize: 16 }}
-            className="w-full border border-[rgba(34,30,24,0.12)] rounded-lg px-3 py-2.5 bg-paper-card focus:outline-none focus:border-pine"
-          />
+          <div className="flex gap-2">
+            <input
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              type="tel"
+              inputMode="tel"
+              placeholder="06 12 34 56 78 — optionnel"
+              style={{ fontSize: 16 }}
+              className="flex-1 min-w-0 border border-[rgba(34,30,24,0.12)] rounded-lg px-3 py-2.5 bg-paper-card focus:outline-none focus:border-pine"
+            />
+            {typeof navigator !== "undefined" && navigator.contacts && navigator.contacts.select && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const sel = await navigator.contacts.select(["tel", "name"], { multiple: false });
+                    const tel = sel && sel[0] && sel[0].tel && sel[0].tel[0];
+                    if (tel) setContact(String(tel).replace(/\s+/g, " ").trim());
+                  } catch { /* annulé ou non autorisé */ }
+                }}
+                className="shrink-0 text-[12px] font-semibold text-pine border border-pine/40 rounded-lg px-3 flex items-center"
+              >
+                Contacts
+              </button>
+            )}
+          </div>
           <div className="text-[10.5px] text-ink-muted mt-1 leading-snug">
             Sert à relancer en 1 tap (WhatsApp / SMS) les élèves absents depuis longtemps.
           </div>
@@ -4386,6 +4403,15 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
     : [];
   // Semaine sélectionnée dans le graphe "taux de présence".
   const [selectedRateWeek, setSelectedRateWeek] = useState(null);
+  // Feedback "lien copié" pour le bilan.
+  const [bilanCopied, setBilanCopied] = useState(false);
+  async function copyBilan() {
+    try {
+      await navigator.clipboard.writeText(BILAN_URL);
+      setBilanCopied(true);
+      setTimeout(() => setBilanCopied(false), 2000);
+    } catch { /* clipboard refusé — l'utilisateur peut utiliser le bouton SMS */ }
+  }
   const selectedRate = selectedRateWeek
     ? weeklyRateSeries.find((w) => w.when === selectedRateWeek)
     : null;
@@ -4465,6 +4491,22 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           </div>
           <div className="text-[16px] text-gold shrink-0">›</div>
         </a>
+        {/* Partage direct du lien public (SMS / copier) — sans passer par Claude. */}
+        <div className="flex gap-2 mt-2">
+          <a
+            href={`sms:&body=${encodeURIComponent("Bilan du club Kanjo Aïkido Isulanu : " + BILAN_URL)}`}
+            className="flex-1 text-center text-[12px] font-semibold text-pine border border-pine/40 rounded-full px-3 py-2"
+          >
+            Envoyer par SMS
+          </a>
+          <button
+            type="button"
+            onClick={copyBilan}
+            className="flex-1 text-[12px] font-semibold text-ink-soft border border-[rgba(201,162,77,0.25)] rounded-full px-3 py-2"
+          >
+            {bilanCopied ? "Lien copié ✓" : "Copier le lien"}
+          </button>
+        </div>
       </div>
       <div className="px-5 mt-7">
         <div className="flex items-baseline justify-between mb-3">
