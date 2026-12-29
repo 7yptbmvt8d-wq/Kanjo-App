@@ -2099,6 +2099,7 @@ export default function CostaVerdeApp() {
             <DashboardTab
               member={member}
               profMode={profMode}
+              profName={profIdentity || PROFS[0]}
               allMembers={allMembers}
               courses={courses}
               announcements={announcements}
@@ -4020,7 +4021,7 @@ function Top5Block({ label, rows }) {
   );
 }
 
-function AbsentsBlock({ live, groups }) {
+function AbsentsBlock({ live, groups, profName }) {
   const fmtDuration = (o) => {
     if (!o.everSeen) return "jamais venu";
     if (o.days >= 60) return `depuis ${Math.round(o.days / 30)} mois`;
@@ -4028,9 +4029,10 @@ function AbsentsBlock({ live, groups }) {
     return `depuis ${o.days} j`;
   };
   // Message de relance pré-rempli (chaleureux, lisible par l'élève ou le parent).
+  const signature = profName ? `${profName}, Kanjo Aïkido Isulanu` : "Kanjo Aïkido Isulanu";
   const relanceMsg = (o) => {
     const hi = o.firstName ? `Bonjour ${o.firstName},` : "Bonjour,";
-    return `${hi} on ne t'a pas vu(e) au dojo depuis un petit moment 🥋 Tout va bien ? On serait ravis de te retrouver bientôt sur le tatami ! — Kanjo Aïkido Isulanu`;
+    return `${hi} on ne t'a pas vu(e) au dojo depuis un petit moment 🥋 Tout va bien ? On serait ravis de te retrouver bientôt sur le tatami ! — ${signature}`;
   };
   // Numéro au format international FR pour WhatsApp (06… → 336…).
   const waNumber = (contact) => {
@@ -4176,7 +4178,7 @@ function GradeBreakdown({ label, total, counts }) {
   );
 }
 
-function ProfDashboard({ members: allAdherents, sessions = [], stages = [], onOpenPointage, onOpenStage }) {
+function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, onOpenPointage, onOpenStage }) {
   // Les adhérents partis sont exclus des statistiques (effectif, présence,
   // classements). Leur historique reste dans le Google Sheet.
   const members = allAdherents.filter((m) => !m.leftAt);
@@ -4559,6 +4561,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], onOp
 
       <AbsentsBlock
         live={live}
+        profName={profName}
         groups={shownGroups.map((d) => ({ label: d.g.label, rows: absentFor(d.g.id) }))}
       />
 
@@ -5806,6 +5809,7 @@ function MemberDashboard({ member, courses, announcements, attendanceSessions = 
 function DashboardTab({
   member,
   profMode,
+  profName,
   allMembers,
   courses,
   announcements,
@@ -5847,6 +5851,7 @@ function DashboardTab({
           members={adherents}
           sessions={attendanceSessions}
           stages={stages}
+          profName={profName}
           onOpenPointage={onOpenPointage}
           onOpenStage={onOpenStage}
         />
