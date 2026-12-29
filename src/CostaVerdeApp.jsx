@@ -78,9 +78,6 @@ import {
   uploadStageAffiche,
   useAllMembers,
   useAttendanceSessions,
-  useHolidays,
-  addHoliday,
-  deleteHoliday,
   useMember,
   usePresenceAggregates,
   usePresenceResponses,
@@ -352,13 +349,61 @@ function builtinChildBreaks(sy) {
   ];
 }
 
-// Fusionne les vacances intégrées (pour la saison en cours) et celles
-// saisies manuellement (docs Firestore {start,end,label}).
-function childBreakRanges(manualHolidays, seasonStartYear) {
-  const manual = (manualHolidays || [])
-    .map((h) => ({ start: timestampMillis(h.start), end: timestampMillis(h.end), label: h.label || "Vacances scolaires", id: h.id }))
-    .filter((r) => r.start > 0 && r.end > 0);
-  return [...builtinChildBreaks(seasonStartYear), ...manual];
+// Vacances scolaires des ENFANTS : calendrier officiel (Académie de Corse,
+// via l'API open data) ; repli sur des dates approximatives (Noël + été)
+// tant que l'API n'a rien renvoyé. Plus de saisie manuelle.
+function childBreakRanges(officialRanges, seasonStartYear) {
+  return (officialRanges && officialRanges.length)
+    ? officialRanges
+    : builtinChildBreaks(seasonStartYear);
+}
+
+// URL de l'open data officiel (Ministère de l'Éducation).
+const SCHOOL_CAL_URL = "https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets/fr-en-calendrier-scolaire/records";
+
+// Récupère le calendrier scolaire officiel de l'Académie de Corse pour la
+// saison en cours, avec cache localStorage (30 j) et repli silencieux.
+// Renvoie [{start,end,label,official:true}] (ms).
+function useSchoolHolidays(seasonStart, seasonEnd) {
+  const [ranges, setRanges] = useState([]);
+  useEffect(() => {
+    if (!seasonStart || !seasonEnd) return undefined;
+    const sStr = new Date(seasonStart).toISOString().slice(0, 10);
+    const eStr = new Date(seasonEnd).toISOString().slice(0, 10);
+    const key = `kanjo.holidays.corse.${sStr}`;
+    try {
+      const c = JSON.parse(localStorage.getItem(key) || "null");
+      if (c && Array.isArray(c.ranges) && Date.now() - c.at < 30 * 86400000) setRanges(c.ranges);
+    } catch { /* cache illisible */ }
+    const where = `location="Corse" and population in ("-","Élèves") and end_date>="${sStr}" and start_date<="${eStr}"`;
+    const url = `${SCHOOL_CAL_URL}?where=${encodeURIComponent(where)}&limit=60&order_by=start_date`;
+    let cancelled = false;
+    fetch(url)
+      .then((r) => r.json())
+      .then((j) => {
+        if (cancelled) return;
+        const seen = new Set();
+        const out = [];
+        for (const r of j.results || []) {
+          const start = Date.parse(r.start_date);
+          const end = Date.parse(r.end_date);
+          if (!start || !end) continue;
+          // Dédoublonnage par libellé + début (le dataset a parfois 2 lignes
+          // pour une même période, ex. été élèves/enseignants).
+          const k = `${r.description}|${new Date(start).toISOString().slice(0, 10)}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          out.push({ start, end, label: r.description || "Vacances scolaires", official: true });
+        }
+        if (out.length) {
+          setRanges(out);
+          try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), ranges: out })); } catch { /* quota */ }
+        }
+      })
+      .catch(() => { /* hors-ligne : on garde le cache / le repli */ });
+    return () => { cancelled = true; };
+  }, [seasonStart, seasonEnd]);
+  return ranges;
 }
 
 const inAnyRange = (ms, ranges) => (ranges || []).some((r) => ms >= r.start && ms <= r.end);
@@ -1378,7 +1423,9 @@ export default function CostaVerdeApp() {
   const [holidaysOpen, setHolidaysOpen] = useState(false);
   const attendanceSessions = useAttendanceSessions();
   const stages = useStages();
-  const holidays = useHolidays();
+  // Calendrier scolaire officiel (Académie de Corse), toujours à jour.
+  const currentSeason = currentSeasonRange(new Date());
+  const officialHolidays = useSchoolHolidays(currentSeason.start, currentSeason.end);
 
   // Prof identity comes from the PIN gate (or is null = adhérent mode).
   // When the gate isn't configured (no env vars), profMode stays a free
@@ -2152,7 +2199,7 @@ export default function CostaVerdeApp() {
               announcements={announcements}
               attendanceSessions={attendanceSessions}
               stages={stages}
-              holidays={holidays}
+              officialHolidays={officialHolidays}
               onManageHolidays={() => setHolidaysOpen(true)}
               location={location}
               onCreateProfile={() => setProfileModalOpen(true)}
@@ -2378,41 +2425,15 @@ export default function CostaVerdeApp() {
       )}
 
       {holidaysOpen && (
-        <HolidaysModal holidays={holidays} onClose={() => setHolidaysOpen(false)} />
+        <HolidaysModal officialHolidays={officialHolidays} onClose={() => setHolidaysOpen(false)} />
       )}
     </div>
   );
 }
 
-function HolidaysModal({ holidays, onClose }) {
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const [label, setLabel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-  const sorted = [...(holidays || [])].sort((a, b) => timestampMillis(a.start) - timestampMillis(b.start));
-  const fmt = (v) => {
-    const ms = timestampMillis(v);
-    return ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "2-digit" }) : "—";
-  };
-  async function add() {
-    setErr(null);
-    if (!start || !end) { setErr("Indique une date de début et de fin."); return; }
-    const s = new Date(`${start}T00:00:00`);
-    const e = new Date(`${end}T23:59:59`);
-    if (e < s) { setErr("La date de fin doit être après le début."); return; }
-    setBusy(true);
-    try {
-      await addHoliday({ start: s, end: e, label });
-      setStart(""); setEnd(""); setLabel("");
-    } catch { setErr("Échec de l'enregistrement."); }
-    finally { setBusy(false); }
-  }
-  async function remove(id) {
-    if (!window.confirm("Supprimer cette période de vacances ?")) return;
-    try { await deleteHoliday(id); } catch { /* ignore */ }
-  }
-  const field = "w-full border border-[rgba(201,162,77,0.2)] rounded-lg px-3 py-2.5 bg-paper focus:outline-none focus:border-pine";
+function HolidaysModal({ officialHolidays = [], onClose }) {
+  const fmt = (ms) => (ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "2-digit" }) : "—");
+  const list = [...(officialHolidays || [])].sort((a, b) => a.start - b.start);
   return (
     <div
       className="fixed inset-0 z-50 bg-night/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-[max(env(safe-area-inset-top),1rem)] sm:pt-4 animate-fade-in overflow-y-auto"
@@ -2435,58 +2456,26 @@ function HolidaysModal({ holidays, onClose }) {
           Pendant ces périodes, l'assiduité des <strong className="text-ink">Aiki Baby</strong> et <strong className="text-ink">Jeunes</strong> n'est pas comptée (pas de cours). Les <strong className="text-ink">séniors / adultes</strong> ne sont pas concernés.
         </div>
 
-        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Intégrées (automatiques)</div>
-        <div className="flex flex-col gap-1.5">
-          {["Vacances de Noël", "Vacances d'été"].map((l) => (
-            <div key={l} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
-              <span className="text-[13px]">🏖️</span>
-              <div className="text-[13px] text-ink flex-1">{l}</div>
-              <div className="text-[10.5px] text-ink-muted">auto</div>
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Périodes ajoutées</div>
-        {sorted.length === 0 ? (
-          <div className="text-[11.5px] text-ink-muted italic px-1 py-1">Aucune — ajoute la Toussaint, l'hiver, le printemps… ci-dessous.</div>
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-muted uppercase mb-1.5">Calendrier officiel — Académie de Corse</div>
+        {list.length === 0 ? (
+          <div className="text-[11.5px] text-ink-muted italic px-1 py-1">
+            Récupération du calendrier officiel en cours (ou hors-ligne). Des dates de repli sont utilisées en attendant.
+          </div>
         ) : (
           <div className="flex flex-col gap-1.5">
-            {sorted.map((h) => (
-              <div key={h.id} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
+            {list.map((r, i) => (
+              <div key={i} className="flex items-center gap-2 rounded-[10px] border border-[rgba(201,162,77,0.12)] bg-paper px-3 py-2">
+                <span className="text-[13px]">🏖️</span>
                 <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-semibold text-ink truncate">{h.label || "Vacances scolaires"}</div>
-                  <div className="text-[11px] text-ink-muted tabular-nums">{fmt(h.start)} → {fmt(h.end)}</div>
+                  <div className="text-[13px] text-ink truncate">{r.label}</div>
+                  <div className="text-[11px] text-ink-muted tabular-nums">{fmt(r.start)} → {fmt(r.end)}</div>
                 </div>
-                <button type="button" onClick={() => remove(h.id)} className="shrink-0 text-vermillion-500 border border-vermillion-200 rounded-full px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1">
-                  <Trash2 size={11} /> Suppr.
-                </button>
               </div>
             ))}
           </div>
         )}
-
-        <div className="mt-4 p-3 rounded-[14px] bg-paper border border-[rgba(201,162,77,0.12)]">
-          <div className="text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-2">Ajouter une période</div>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nom (ex. Toussaint)" style={{ fontSize: 16 }} className={field} />
-          <div className="grid grid-cols-2 gap-2 mt-2">
-            <div>
-              <label className="text-[10px] text-ink-muted block mb-1">Début</label>
-              <input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ fontSize: 16 }} className={field} />
-            </div>
-            <div>
-              <label className="text-[10px] text-ink-muted block mb-1">Fin</label>
-              <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} style={{ fontSize: 16 }} className={field} />
-            </div>
-          </div>
-          {err && <div className="text-[11.5px] text-vermillion-500 mt-2">{err}</div>}
-          <button
-            type="button"
-            onClick={add}
-            disabled={busy}
-            className="mt-3 w-full text-[12.5px] font-semibold text-paper bg-pine rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card disabled:opacity-50"
-          >
-            <Plus size={14} /> {busy ? "Ajout…" : "Ajouter la période"}
-          </button>
+        <div className="text-[11px] text-ink-muted mt-3 leading-snug px-1">
+          Mis à jour automatiquement depuis le calendrier scolaire officiel — toujours à jour, chaque année, sans rien à saisir.
         </div>
 
         <div className="flex justify-end mt-4">
@@ -4361,7 +4350,7 @@ function GradeBreakdown({ label, total, counts }) {
   );
 }
 
-function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, holidays = [], onManageHolidays, onOpenPointage, onOpenStage }) {
+function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, officialHolidays = [], onManageHolidays, onOpenPointage, onOpenStage }) {
   // Les adhérents partis sont exclus des statistiques (effectif, présence,
   // classements). Leur historique reste dans le Google Sheet.
   const members = allAdherents.filter((m) => !m.leftAt);
@@ -4386,7 +4375,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   // Vacances scolaires (Noël + été intégrés + périodes manuelles) — servent
   // à exclure l'assiduité des ENFANTS (Aiki Baby / Jeunes) pendant ces
   // périodes ; les séniors/adultes ne sont pas concernés.
-  const breaks = childBreakRanges(holidays, new Date(season.start).getFullYear());
+  const breaks = childBreakRanges(officialHolidays, new Date(season.start).getFullYear());
   // Une session de cours enfant tombant en vacances est exclue des stats
   // (elle ne devrait pas exister, mais c'est un garde-fou).
   const isExcludedChildSession = (s) => isChildGroupId(s._group) && inAnyRange(s._ms, breaks);
@@ -4798,7 +4787,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           <div className="flex-1 min-w-0">
             <div className="text-[12.5px] font-semibold text-ink leading-tight">Vacances scolaires</div>
             <div className="text-[10.5px] text-ink-muted leading-snug">
-              Exclues de l'assiduité des enfants · Noël + été intégrés{holidays.length > 0 ? ` · ${holidays.length} période${holidays.length > 1 ? "s" : ""} ajoutée${holidays.length > 1 ? "s" : ""}` : ""}
+              Calendrier officiel (Corse) · toujours à jour
             </div>
           </div>
           <div className="text-[15px] text-gold shrink-0">›</div>
@@ -6055,7 +6044,7 @@ function DashboardTab({
   announcements,
   attendanceSessions,
   stages,
-  holidays,
+  officialHolidays,
   onManageHolidays,
   location,
   onCreateProfile,
@@ -6094,7 +6083,7 @@ function DashboardTab({
           sessions={attendanceSessions}
           stages={stages}
           profName={profName}
-          holidays={holidays}
+          officialHolidays={officialHolidays}
           onManageHolidays={onManageHolidays}
           onOpenPointage={onOpenPointage}
           onOpenStage={onOpenStage}
