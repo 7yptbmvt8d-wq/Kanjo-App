@@ -2469,7 +2469,7 @@ export default function CostaVerdeApp() {
       )}
 
       {notifyOpen && (
-        <NotifyModal members={allMembers.filter((m) => !isProfMember(m) && !m.leftAt)} onClose={() => setNotifyOpen(false)} />
+        <NotifyModal members={allMembers.filter((m) => !isProfMember(m) && !m.leftAt)} profName={profIdentity || PROFS[0]} onClose={() => setNotifyOpen(false)} />
       )}
     </div>
   );
@@ -2537,17 +2537,23 @@ function HolidaysModal({ officialHolidays = [], onClose }) {
   );
 }
 
-function NotifyModal({ members, onClose }) {
+function NotifyModal({ members, profName, onClose }) {
   const [groupId, setGroupId] = useState("all");
   const [message, setMessage] = useState("");
   const groupOpts = [{ id: "all", label: "Tout le club" }, ...GROUPS.map((g) => ({ id: g.id, label: g.label }))];
   const inGroup = (m) => (groupId === "all" ? true : memberGroup(m) === groupId);
   const target = (members || []).filter(inGroup);
   const withNum = target.map((m) => localContacts.get(m.id)).filter(Boolean);
+  // Messages prédéfinis prêts à l'emploi — les [crochets] sont à compléter.
+  const sign = `— ${profName ? `${profName}, ` : ""}Kanjo Aïkido Isulanu`;
   const templates = [
-    { k: "Planning", t: "Kanjo Aïkido — changement de planning : " },
-    { k: "Stage", t: "Kanjo Aïkido — stage : " },
-    { k: "Info", t: "Kanjo Aïkido — info : " },
+    { k: "Cours annulé", t: `Bonjour, le cours de [mercredi] est annulé. Reprise [mercredi prochain] à l'horaire habituel. À bientôt sur le tatami ! ${sign}` },
+    { k: "Horaire modifié", t: `Bonjour, attention : le cours de [mercredi] aura lieu exceptionnellement de [14h30] à [15h30]. Merci de noter ce changement. ${sign}` },
+    { k: "Rappel cours", t: `Rappel : cours [mercredi] à [15h15] au dojo de Vescovato. On vous attend ! ${sign}` },
+    { k: "Stage", t: `Un stage est organisé le [date] à [lieu] avec [intervenant]. Infos et inscription auprès du prof. ${sign}` },
+    { k: "Reprise", t: `Bonjour, les cours reprennent [le lundi 6 janvier]. On vous attend nombreux ! ${sign}` },
+    { k: "Cotisation / papiers", t: `Bonjour, pensez à régulariser la cotisation et le certificat médical pour continuer à pratiquer. Merci ! ${sign}` },
+    { k: "Message libre", t: `Bonjour, [votre message]. ${sign}` },
   ];
   const canSend = withNum.length > 0 && message.trim().length > 0;
   const canWa = message.trim().length > 0;
@@ -2591,7 +2597,7 @@ function NotifyModal({ members, onClose }) {
           })}
         </div>
 
-        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-1.5">Type (pré-remplit le message)</div>
+        <div className="mt-4 text-[10.5px] font-bold tracking-section text-ink-soft uppercase mb-1.5">Message prédéfini (touche pour remplir)</div>
         <div className="flex flex-wrap gap-1.5">
           {templates.map((t) => (
             <button
@@ -4867,9 +4873,9 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
             <Megaphone size={16} className="text-gold" />
           </div>
           <div className="flex-1 min-w-0 text-left">
-            <div className="font-serif text-[15px] font-semibold text-ink leading-tight">Prévenir par SMS</div>
+            <div className="font-serif text-[15px] font-semibold text-ink leading-tight">Prévenir un groupe</div>
             <div className="text-[11.5px] text-ink-muted leading-snug">
-              Changement de planning, stage, info — au groupe concerné.
+              WhatsApp ou SMS — changement de planning, stage, info.
             </div>
           </div>
           <div className="text-[16px] text-gold shrink-0">›</div>
