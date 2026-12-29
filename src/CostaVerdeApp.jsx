@@ -2550,6 +2550,7 @@ function NotifyModal({ members, onClose }) {
     { k: "Info", t: "Kanjo Aïkido — info : " },
   ];
   const canSend = withNum.length > 0 && message.trim().length > 0;
+  const canWa = message.trim().length > 0;
   function send() {
     if (!canSend) return;
     if (openGroupSms(withNum, message.trim())) onClose();
@@ -2566,7 +2567,7 @@ function NotifyModal({ members, onClose }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-[10.5px] font-bold tracking-section text-gold uppercase">Mode prof</div>
-            <div className="font-serif text-[18px] font-semibold text-ink leading-tight mt-1">Prévenir par SMS</div>
+            <div className="font-serif text-[18px] font-semibold text-ink leading-tight mt-1">Prévenir un groupe</div>
           </div>
           <button onClick={onClose} className="shrink-0 w-8 h-8 rounded-full bg-paper border border-[rgba(201,162,77,0.15)] flex items-center justify-center">
             <X size={15} className="text-ink-soft" />
@@ -2613,22 +2614,35 @@ function NotifyModal({ members, onClose }) {
           className="mt-3 w-full border border-[rgba(201,162,77,0.2)] rounded-lg px-3 py-2.5 bg-paper focus:outline-none focus:border-pine leading-snug"
         />
 
-        <div className="mt-2 text-[11.5px] text-ink-soft">
-          {withNum.length > 0
-            ? <><strong className="text-pine">{withNum.length}</strong> destinataire{withNum.length > 1 ? "s" : ""} (sur {target.length} du groupe) avec un numéro enregistré.</>
-            : <span className="text-vermillion-500">Aucun numéro enregistré pour ce groupe — ajoute-les dans les fiches (onglet Membres).</span>}
+        {/* WhatsApp : aucun numéro requis, tu choisis le groupe dans WhatsApp. */}
+        <a
+          href={canWa ? `https://wa.me/?text=${encodeURIComponent(message.trim())}` : undefined}
+          onClick={() => { if (canWa) setTimeout(onClose, 300); }}
+          aria-disabled={!canWa}
+          className={`mt-4 w-full text-[13px] font-semibold rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card ${canWa ? "text-paper bg-[#1f8a4c]" : "text-ink-muted bg-paper border border-[rgba(201,162,77,0.2)] pointer-events-none opacity-60"}`}
+        >
+          Envoyer sur WhatsApp
+        </a>
+        <div className="text-[10.5px] text-ink-muted mt-1.5 leading-snug">
+          Ouvre WhatsApp avec le message. <strong className="text-ink-soft">Choisis ton groupe</strong> (Aiki Baby / Jeunes / Kanjo…) puis envoie. Aucun numéro requis.
         </div>
 
+        {/* SMS : depuis ton téléphone, vers les numéros enregistrés en local. */}
+        <div className="mt-4 text-[11px] text-ink-soft">
+          {withNum.length > 0
+            ? <><strong className="text-pine">{withNum.length}</strong> adhérent{withNum.length > 1 ? "s" : ""} du groupe (sur {target.length}) {withNum.length > 1 ? "ont" : "a"} un numéro enregistré sur cet appareil.</>
+            : <>Pour envoyer par <strong className="text-ink-soft">SMS</strong>, ajoute des numéros dans les fiches (onglet Membres).</>}
+        </div>
         <button
           type="button"
           onClick={send}
           disabled={!canSend}
-          className="mt-3 w-full text-[13px] font-semibold text-paper bg-pine rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card disabled:opacity-50"
+          className="mt-2 w-full text-[13px] font-semibold text-ink border border-[rgba(201,162,77,0.3)] bg-paper-card rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
-          <Megaphone size={15} /> Ouvrir Messages{withNum.length > 0 ? ` (${withNum.length})` : ""}
+          <Megaphone size={15} /> Par SMS{withNum.length > 0 ? ` (${withNum.length})` : ""}
         </button>
         <div className="text-[10.5px] text-ink-muted mt-2 leading-snug">
-          🔒 Les numéros ne quittent jamais cet appareil. Le SMS part depuis <strong className="text-ink-soft">ton téléphone</strong> (ton forfait) — vérifie / ajuste avant d'appuyer sur Envoyer.
+          🔒 Les numéros ne quittent jamais cet appareil. Le SMS part depuis <strong className="text-ink-soft">ton téléphone</strong> (ton forfait).
         </div>
       </div>
     </div>
