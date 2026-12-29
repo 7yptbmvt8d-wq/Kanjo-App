@@ -4471,11 +4471,12 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
         )}
 
         {/* Lien vers le bilan partageable (page aux couleurs du club, sans
-            noms) — à ressortir pour la mairie / la FFAB / une subvention. */}
+            noms) — à ressortir pour la mairie / la FFAB / une subvention.
+            Pas de target="_blank" : /bilan est sur le même domaine, donc il
+            s'ouvre dans l'app (sur iPhone installé, un nouvel onglet ne
+            s'ouvrirait pas). La page bilan a un bouton "Retour". */}
         <a
           href={BILAN_URL}
-          target="_blank"
-          rel="noopener noreferrer"
           className="mt-3 w-full bg-paper-card border border-gold/30 rounded-[16px] px-4 py-3 flex items-center gap-3 shadow-card active:scale-[0.99] transition-transform"
         >
           <div className="w-9 h-9 rounded-full bg-gold/15 border border-gold/30 flex items-center justify-center shrink-0 font-serif text-[15px] text-gold">
