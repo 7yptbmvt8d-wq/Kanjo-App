@@ -3655,6 +3655,8 @@ function StageModal({ prof, onSave, onClose }) {
   const [afficheLocalUrl, setAfficheLocalUrl] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // Après création : écran "stage créé" avec le bouton WhatsApp pour prévenir.
+  const [done, setDone] = useState(null);
 
   useEffect(() => {
     if (!afficheFile) {
@@ -3712,13 +3714,59 @@ function StageModal({ prof, onSave, onClose }) {
         const url = await uploadStageAffiche(created.id, afficheFile);
         if (url) await updateStageAffiche(created.id, url);
       }
-      onSave();
+      // Écran de confirmation avec le bouton WhatsApp (au lieu de fermer).
+      setDone({ title: t, startD, endD, instructor: instructor.trim() });
     } catch (err) {
       console.error("recordStage failed:", err);
       setError("Échec de l'enregistrement.");
     } finally {
       setBusy(false);
     }
+  }
+
+  // ── Écran "stage créé" : propose de prévenir par WhatsApp. ──
+  if (done) {
+    const fmtD = (d) => d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const when = done.endD ? `du ${fmtD(done.startD)} au ${fmtD(done.endD)}` : `le ${fmtD(done.startD)}`;
+    const msg = `Bonjour, un stage est organisé : ${done.title} ${when}${done.instructor ? ` avec ${done.instructor}` : ""}. Infos et inscription auprès du prof. — ${prof ? `${prof}, ` : ""}Kanjo Aïkido Isulanu`;
+    const waHref = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-night/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-[max(env(safe-area-inset-top),1rem)] sm:pt-4 animate-fade-in overflow-y-auto"
+        onClick={onSave}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="bg-paper-card w-full max-w-sm rounded-[20px] shadow-device border border-[rgba(201,162,77,0.15)] p-5 animate-slide-up"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-gold/15 border border-gold/30 flex items-center justify-center shrink-0">
+              <Check size={18} className="text-gold" />
+            </div>
+            <div>
+              <div className="font-serif text-[17px] font-semibold text-ink leading-tight">Stage créé 🎉</div>
+              <div className="text-[12px] text-ink-soft mt-0.5">Préviens les adhérents ?</div>
+            </div>
+          </div>
+          <div className="mt-4 rounded-[12px] border border-[rgba(201,162,77,0.15)] bg-paper px-3 py-2.5 text-[12.5px] text-ink-soft leading-snug">
+            {msg}
+          </div>
+          <a
+            href={waHref}
+            onClick={() => setTimeout(onSave, 300)}
+            className="mt-4 w-full text-[13px] font-semibold text-paper bg-[#1f8a4c] rounded-lg px-4 py-2.5 flex items-center justify-center gap-1.5 shadow-card"
+          >
+            📲 Prévenir du stage (WhatsApp)
+          </a>
+          <div className="text-[10.5px] text-ink-muted mt-1.5 leading-snug">
+            Ouvre WhatsApp avec le message — choisis le groupe (ou « Kanjo ») puis envoie.
+          </div>
+          <div className="flex justify-end mt-3">
+            <button type="button" onClick={onSave} className="text-[12.5px] font-semibold text-ink-soft px-3 py-2">Terminé</button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
