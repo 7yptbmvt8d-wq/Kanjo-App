@@ -2469,7 +2469,7 @@ export default function CostaVerdeApp() {
       )}
 
       {notifyOpen && (
-        <NotifyModal members={allMembers.filter((m) => !isProfMember(m) && !m.leftAt)} profName={profIdentity || PROFS[0]} onClose={() => setNotifyOpen(false)} />
+        <NotifyModal members={allMembers.filter((m) => !isProfMember(m) && !m.leftAt)} courses={courses} profName={profIdentity || PROFS[0]} onClose={() => setNotifyOpen(false)} />
       )}
     </div>
   );
@@ -2537,19 +2537,28 @@ function HolidaysModal({ officialHolidays = [], onClose }) {
   );
 }
 
-function NotifyModal({ members, profName, onClose }) {
+function NotifyModal({ members, courses = [], profName, onClose }) {
   const [groupId, setGroupId] = useState("all");
   const [message, setMessage] = useState("");
+  const [tplKey, setTplKey] = useState(null); // modèle choisi, pour ré-adapter au groupe
   const groupOpts = [{ id: "all", label: "Tout le club" }, ...GROUPS.map((g) => ({ id: g.id, label: g.label }))];
   const inGroup = (m) => (groupId === "all" ? true : memberGroup(m) === groupId);
   const target = (members || []).filter(inGroup);
   const withNum = target.map((m) => localContacts.get(m.id)).filter(Boolean);
-  // Messages prédéfinis prêts à l'emploi — les [crochets] sont à compléter.
+  // Cours du groupe choisi (pour adapter les messages). null = Tout le club.
+  const course = groupId === "all" ? null : (courses || []).find((c) => courseGroup(c.title) === groupId);
+  const jour = course ? String(course.day || "").toLowerCase() : "[jour]";
+  const heure = course ? String(course.start || "").replace(":", "h") : "[heure]";
+  const nomCours = course ? course.title : "";
+  // "cours Aiki Baby (4-5 ans)" → "cours Aiki Baby" pour un texte plus fluide.
+  const coursLabel = nomCours ? `cours ${nomCours.replace(/\s*\([^)]*\)\s*$/, "")}` : "cours";
+  // Messages prédéfinis prêts à l'emploi — adaptés au groupe quand on en
+  // choisit un ; les [crochets] restants sont à compléter.
   const sign = `— ${profName ? `${profName}, ` : ""}Kanjo Aïkido Isulanu`;
   const templates = [
-    { k: "Cours annulé", t: `Bonjour, le cours de [mercredi] est annulé. Reprise [mercredi prochain] à l'horaire habituel. À bientôt sur le tatami ! ${sign}` },
-    { k: "Horaire modifié", t: `Bonjour, attention : le cours de [mercredi] aura lieu exceptionnellement de [14h30] à [15h30]. Merci de noter ce changement. ${sign}` },
-    { k: "Rappel cours", t: `Rappel : cours [mercredi] à [15h15] au dojo de Vescovato. On vous attend ! ${sign}` },
+    { k: "Cours annulé", t: `Bonjour, le ${coursLabel} de ${jour} est annulé. Reprise ${jour} prochain à ${heure}. À bientôt sur le tatami ! ${sign}` },
+    { k: "Horaire modifié", t: `Bonjour, attention : le ${coursLabel} de ${jour} aura lieu exceptionnellement à [nouvel horaire] (au lieu de ${heure}). Merci de noter ce changement. ${sign}` },
+    { k: "Rappel cours", t: `Rappel : ${coursLabel} ${jour}${course ? ` à ${heure}` : " à [heure]"} au dojo de Vescovato. On vous attend ! ${sign}` },
     { k: "Stage", t: `Un stage est organisé le [date] à [lieu] avec [intervenant]. Infos et inscription auprès du prof. ${sign}` },
     { k: "Reprise", t: `Bonjour, les cours reprennent [le lundi 6 janvier]. On vous attend nombreux ! ${sign}` },
     { k: "Cotisation / papiers", t: `Bonjour, pensez à régulariser la cotisation et le certificat médical pour continuer à pratiquer. Merci ! ${sign}` },
@@ -2557,6 +2566,13 @@ function NotifyModal({ members, profName, onClose }) {
   ];
   const canSend = withNum.length > 0 && message.trim().length > 0;
   const canWa = message.trim().length > 0;
+  // Si un modèle est choisi et qu'on change de groupe, on ré-adapte le texte.
+  useEffect(() => {
+    if (!tplKey) return;
+    const t = templates.find((x) => x.k === tplKey);
+    if (t) setMessage(t.t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupId]);
   function send() {
     if (!canSend) return;
     if (openGroupSms(withNum, message.trim())) onClose();
@@ -2603,7 +2619,7 @@ function NotifyModal({ members, profName, onClose }) {
             <button
               key={t.k}
               type="button"
-              onClick={() => setMessage(t.t)}
+              onClick={() => { setTplKey(t.k); setMessage(t.t); }}
               className="text-[12px] font-semibold rounded-full px-3 py-1.5 border border-gold/40 text-gold bg-paper-card"
             >
               {t.k}
@@ -2613,7 +2629,7 @@ function NotifyModal({ members, profName, onClose }) {
 
         <textarea
           value={message}
-          onChange={(e) => setMessage(e.target.value)}
+          onChange={(e) => { setMessage(e.target.value); setTplKey(null); }}
           rows={4}
           placeholder="Ton message… (ex. Cours Enfants de mercredi annulé, reprise mercredi prochain.)"
           style={{ fontSize: 16 }}
