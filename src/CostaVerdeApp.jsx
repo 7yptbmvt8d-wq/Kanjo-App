@@ -599,10 +599,31 @@ const STATUS_TONE = {
   "a-venir": "fade",
 };
 
-function CourseCard({ c, profMode, onProfChange }) {
+function CourseCard({ c, profMode, profName, onProfChange, onStatusChange }) {
   const isCancelled = c.status === "annule";
   const dayAbbr = c.day.slice(0, 3).toUpperCase();
   const initials = profInitials(c.prof);
+  // Message WhatsApp adapté à l'état du cours. Le prof choisit le groupe
+  // dans WhatsApp ; aucun numéro requis.
+  const jour = String(c.day || "").toLowerCase();
+  const heure = String(c.start || "").replace(":", "h");
+  const coursLabel = `cours ${String(c.title || "").replace(/\s*\([^)]*\)\s*$/, "")}`;
+  const sign = `— ${profName ? `${profName}, ` : ""}Kanjo Aïkido Isulanu`;
+  let waLabel = "Prévenir le changement de prof";
+  let waMsg = `Bonjour, le ${coursLabel} de ${jour} (${heure}) sera désormais assuré par ${c.prof}. ${sign}`;
+  if (c.status === "annule") {
+    waLabel = "Prévenir l'annulation";
+    waMsg = `Bonjour, le ${coursLabel} de ${jour} (${heure}) est annulé. On vous tient au courant pour la reprise. ${sign}`;
+  } else if (c.status === "changement") {
+    waLabel = "Prévenir le changement d'horaire";
+    waMsg = `Bonjour, changement d'horaire pour le ${coursLabel} de ${jour}. Merci de vérifier le planning dans l'app. ${sign}`;
+  }
+  const waHref = `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+  const STATUS_OPTS = [
+    { id: "normal", label: "Normal" },
+    { id: "annule", label: "Annulé" },
+    { id: "changement", label: "Chgt horaire" },
+  ];
   return (
     <div className={`bg-paper-card border border-[rgba(34,30,24,0.07)] rounded-[18px] p-4 flex gap-[15px] shadow-card ${isCancelled ? "opacity-70" : ""}`}>
       <div className="flex-none w-[60px] border-r border-[rgba(34,30,24,0.09)] pr-[13px]">
@@ -661,6 +682,40 @@ function CourseCard({ c, profMode, onProfChange }) {
             </span>
           )}
         </div>
+
+        {/* Mode prof : statut du cours + prévenir le groupe sur WhatsApp. */}
+        {profMode && onStatusChange && (
+          <div className="mt-3 pt-3 border-t border-[rgba(34,30,24,0.07)]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {STATUS_OPTS.map((s) => {
+                const active = (c.status || "normal") === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => onStatusChange(c.id, s.id)}
+                    className={`text-[11px] font-semibold rounded-full px-2.5 py-1 border transition-colors ${
+                      active
+                        ? (s.id === "annule" ? "bg-vermillion-500 text-cream border-vermillion-500" : s.id === "changement" ? "bg-amber-500/80 text-paper border-amber-500/80" : "bg-pine text-paper border-pine")
+                        : "bg-paper-card text-ink-soft border-[rgba(201,162,77,0.25)]"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+            <a
+              href={waHref}
+              className="mt-2 w-full text-[12px] font-semibold text-paper bg-[#1f8a4c] rounded-lg px-3 py-2 flex items-center justify-center gap-1.5 shadow-card"
+            >
+              📲 {waLabel} (WhatsApp)
+            </a>
+            <div className="text-[10px] text-ink-muted mt-1 leading-snug">
+              Ouvre WhatsApp avec le message — choisis le groupe puis envoie.
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1766,6 +1821,16 @@ export default function CostaVerdeApp() {
     }
   }
 
+  async function setCourseStatus(courseId, status) {
+    try {
+      if (firebaseEnabled) {
+        await updateCourse(courseId, { status });
+      }
+    } catch (err) {
+      console.error("setCourseStatus failed:", err);
+    }
+  }
+
   async function handleTogglePin(a) {
     const next = !a.pinned;
     try {
@@ -1952,7 +2017,7 @@ export default function CostaVerdeApp() {
               ) : (
                 <div className="flex flex-col gap-3">
                   {flatCourses.map((c) => (
-                    <CourseCard key={c.id} c={c} profMode={profMode} onProfChange={setCourseProf} />
+                    <CourseCard key={c.id} c={c} profMode={profMode} profName={profIdentity || PROFS[0]} onProfChange={setCourseProf} onStatusChange={setCourseStatus} />
                   ))}
                 </div>
               )}
