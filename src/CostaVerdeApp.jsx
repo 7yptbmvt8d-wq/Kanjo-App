@@ -151,6 +151,10 @@ function ageCategory(birthYM) {
   return a < ADULT_AGE_THRESHOLD ? "enfant" : "adulte";
 }
 
+// Page « Bilan du club » partageable (agrégats sans noms), ouverte depuis le
+// dashboard prof. Snapshot régénérable sur demande.
+const BILAN_URL = "https://claude.ai/artifact/SVVWNorTanXsHQ7RyWdVE9";
+
 // Groupes pédagogiques du club (= les trois cours). L'âge donne un groupe
 // par défaut, mais le prof peut affecter un membre manuellement via
 // member.group — utile pour un enfant en avance / en retard ou un cas limite.
@@ -4437,9 +4441,29 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], onOp
             {datedSessions.length} pointage{datedSessions.length > 1 ? "s" : ""} cette saison · partagé entre tous les profs.
           </div>
         )}
-      </div>
 
-      {/* ───────── 3 chiffres clés ───────── */}
+        {/* Lien vers le bilan partageable (page aux couleurs du club, sans
+            noms) — à ressortir pour la mairie / la FFAB / une subvention. */}
+        <a
+          href={BILAN_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 w-full bg-paper-card border border-gold/30 rounded-[16px] px-4 py-3 flex items-center gap-3 shadow-card active:scale-[0.99] transition-transform"
+        >
+          <div className="w-9 h-9 rounded-full bg-gold/15 border border-gold/30 flex items-center justify-center shrink-0 font-serif text-[15px] text-gold">
+            報
+          </div>
+          <div className="flex-1 min-w-0 text-left">
+            <div className="font-serif text-[15px] font-semibold text-ink leading-tight">
+              Bilan du club
+            </div>
+            <div className="text-[11.5px] text-ink-muted leading-snug mt-0.5">
+              Page partageable (mairie, FFAB, subvention) — sans noms.
+            </div>
+          </div>
+          <div className="text-[16px] text-gold shrink-0">›</div>
+        </a>
+      </div>
       <div className="px-5 mt-7">
         <div className="flex items-baseline justify-between mb-3">
           <div className="text-[10.5px] font-bold tracking-seal text-gold uppercase">
