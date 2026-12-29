@@ -2,7 +2,7 @@
   "name": "functions",
   "description": "Cloud Functions Kanjo Aïkido — push FCM + sync Google Sheet",
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "main": "index.js",
   "dependencies": {
