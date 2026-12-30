@@ -6414,6 +6414,60 @@ function MemberDashboard({ member, courses, announcements, attendanceSessions = 
   );
 }
 
+// Message de partage de l'app, prêt pour WhatsApp (gras *…*), avec le lien,
+// les pas d'installation iPhone/Android et la marche à suivre pour s'identifier.
+const APP_SHARE_URL = "https://kanjo-aikido.web.app";
+function buildAppShareMessage() {
+  return [
+    "🥋 *Kanjo Aïkido Isulanu* — l'appli du club",
+    "",
+    "Le planning des cours, les annonces, les stages et le suivi de ta progression, directement sur ton téléphone 📱",
+    "",
+    `👉 Lien de l'app : ${APP_SHARE_URL}`,
+    "",
+    "*📲 L'installer sur l'écran d'accueil*",
+    "",
+    "• *iPhone* — ouvre le lien dans *Safari*, touche le bouton *Partager* (le carré avec une flèche ↑) en bas de l'écran, puis « *Sur l'écran d'accueil* » → *Ajouter*.",
+    "",
+    "• *Android* — ouvre le lien dans *Chrome*, touche le menu *⋮* (en haut à droite), puis « *Installer l'application* » (ou « *Ajouter à l'écran d'accueil* »).",
+    "",
+    "*🔑 S'identifier*",
+    "",
+    "Dans l'app : onglet *Dashboard* → « *Créer mon profil* » → entre ton *numéro de licence FFAB*. Si l'enseignant a déjà créé ta fiche, ton nom s'affiche tout seul — tu confirmes, et c'est bon ✅",
+    "",
+    "À bientôt sur le tatami ! 合気道",
+  ].join("\n");
+}
+
+function ShareAppCard() {
+  const waHref = `https://wa.me/?text=${encodeURIComponent(buildAppShareMessage())}`;
+  return (
+    <div className="bg-paper-card border border-[rgba(34,30,24,0.07)] rounded-[18px] p-4 shadow-card">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 rounded-full bg-[#1f8a4c] flex items-center justify-center shrink-0">
+          <Share2 size={17} className="text-paper" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="font-serif text-[15px] font-semibold text-ink">
+            Partager l'app
+          </div>
+          <div className="text-[12px] text-ink-soft leading-snug mt-0.5">
+            Invite un proche du club : lien + installation iPhone / Android + comment s'identifier.
+          </div>
+        </div>
+      </div>
+      <a
+        href={waHref}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-3 w-full text-[12.5px] font-semibold text-paper bg-[#1f8a4c] rounded-lg px-3 py-2.5 flex items-center justify-center gap-1.5 shadow-card"
+      >
+        📲 Partager sur WhatsApp
+      </a>
+    </div>
+  );
+}
+
 function DashboardTab({
   member,
   profMode,
@@ -6483,6 +6537,14 @@ function DashboardTab({
           onLogout={onMemberLogout}
           onGoToGrade={onGoToGrade}
         />
+      )}
+
+      {/* Partage de l'app — réservé aux profs (mode prof) : c'est l'enseignant
+          qui diffuse le lien + les instructions aux adhérents. */}
+      {profMode && (
+        <div className="px-5 mt-6">
+          <ShareAppCard />
+        </div>
       )}
     </div>
   );
