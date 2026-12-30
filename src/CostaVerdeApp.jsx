@@ -1431,6 +1431,9 @@ export default function CostaVerdeApp() {
   const THREE_WEEKS_MS = 21 * 86400000;
   const ANNOUNCE_CUTOFF = Date.now() - THREE_WEEKS_MS;
   const liveAnnouncements = rawAnnouncements.filter((a) => {
+    // Annonce liée à un stage : disparaît une fois le stage terminé.
+    const exp = timestampMillis(a.expiresAt);
+    if (exp && Date.now() > exp) return false;
     if (a.pinned) return true;
     const ms = timestampMillis(a.createdAt);
     return !ms || ms >= ANNOUNCE_CUTOFF;
@@ -3713,6 +3716,29 @@ function StageModal({ prof, onSave, onClose }) {
       if (afficheFile && created?.id) {
         const url = await uploadStageAffiche(created.id, afficheFile);
         if (url) await updateStageAffiche(created.id, url);
+      }
+      // 3) Créer AUSSI une annonce pour que le stage apparaisse dans l'onglet
+      //    Annonces (et déclenche la notification aux adhérents).
+      try {
+        const fmtD = (d) => d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+        const when = endD ? `du ${fmtD(startD)} au ${fmtD(endD)}` : `le ${fmtD(startD)}`;
+        const typeLabel = type === "national" ? "stage national" : type === "international" ? "stage international" : "au dojo";
+        const body = `📅 Nouveau stage : ${t} ${when}${instructor.trim() ? ` avec ${instructor.trim()}` : ""} (${typeLabel}). Infos et inscription auprès du prof.`;
+        // Expiration = fin du dernier jour du stage (23h59) → l'annonce
+        // disparaît automatiquement une fois le stage terminé.
+        const lastDay = endD || startD;
+        const expiresAt = new Date(lastDay.getFullYear(), lastDay.getMonth(), lastDay.getDate(), 23, 59, 59);
+        await addAnnouncement({
+          id: Date.now(),
+          author: prof || "Kanjo Aïkido Isulanu",
+          initials: makeInitials(prof || "Kanjo"),
+          date: "Aujourd'hui",
+          target: "Tout le club",
+          body,
+          expiresAt,
+        });
+      } catch (annErr) {
+        console.error("addAnnouncement (stage) failed:", annErr);
       }
       // Écran de confirmation avec le bouton WhatsApp (au lieu de fermer).
       setDone({ title: t, startD, endD, instructor: instructor.trim() });
