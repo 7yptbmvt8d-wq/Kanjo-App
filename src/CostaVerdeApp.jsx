@@ -907,6 +907,11 @@ function AnnouncementCard({ a, isAdmin, onTogglePin, onDelete }) {
         )}
       </div>
       <div className="text-[13.5px] text-ink-body leading-[1.55] mt-3 whitespace-pre-line">{a.body}</div>
+      {a.afficheUrl && (
+        <a href={a.afficheUrl} target="_blank" rel="noopener noreferrer" className="block mt-3 rounded-[12px] overflow-hidden border border-[rgba(201,162,77,0.18)]">
+          <img src={a.afficheUrl} alt="Affiche du stage" loading="lazy" className="w-full max-h-[380px] object-cover" />
+        </a>
+      )}
       {a.type !== "presence" && (
         <div className="mt-3 pt-2.5 border-t border-[rgba(201,162,77,0.12)] flex justify-end">
           <a
@@ -3725,9 +3730,10 @@ function StageModal({ prof, onSave, onClose }) {
         recordedBy: prof || null,
       });
       // 2) Upload de l'affiche + patch du doc avec l'URL publique.
+      let afficheUrl = null;
       if (afficheFile && created?.id) {
-        const url = await uploadStageAffiche(created.id, afficheFile);
-        if (url) await updateStageAffiche(created.id, url);
+        afficheUrl = await uploadStageAffiche(created.id, afficheFile);
+        if (afficheUrl) await updateStageAffiche(created.id, afficheUrl);
       }
       // 3) Créer AUSSI une annonce pour que le stage apparaisse dans l'onglet
       //    Annonces (et déclenche la notification aux adhérents).
@@ -3748,6 +3754,7 @@ function StageModal({ prof, onSave, onClose }) {
           target: "Tout le club",
           body,
           expiresAt,
+          ...(afficheUrl ? { afficheUrl } : {}),
         });
       } catch (annErr) {
         console.error("addAnnouncement (stage) failed:", annErr);
