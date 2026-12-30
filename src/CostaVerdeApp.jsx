@@ -5,6 +5,7 @@ import {
   MapPin,
   Clock,
   Megaphone,
+  Share2,
   Plus,
   X,
   Settings,
@@ -906,6 +907,17 @@ function AnnouncementCard({ a, isAdmin, onTogglePin, onDelete }) {
         )}
       </div>
       <div className="text-[13.5px] text-ink-body leading-[1.55] mt-3 whitespace-pre-line">{a.body}</div>
+      {a.type !== "presence" && (
+        <div className="mt-3 pt-2.5 border-t border-[rgba(201,162,77,0.12)] flex justify-end">
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(a.body)}`}
+            className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1f8a4c]"
+            title="Partager sur WhatsApp"
+          >
+            <Share2 size={13} /> Partager
+          </a>
+        </div>
+      )}
     </div>
   );
 }
