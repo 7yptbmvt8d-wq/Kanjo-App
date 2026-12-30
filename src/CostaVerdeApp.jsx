@@ -1218,7 +1218,7 @@ function GradesTab({
           </div>
           <div className="flex-1 min-w-0">
             <div className="font-serif text-[15px] font-semibold text-ink">
-              Créer mon profil
+              M'identifier
             </div>
             <div className="text-[12px] text-ink-soft leading-snug mt-0.5">
               Renseigne ton n° de licence FFAB pour suivre ta progression.
@@ -1544,6 +1544,24 @@ export default function CostaVerdeApp() {
   // intacte, l'onglet Google Sheet conserve la date de départ.
   const allMembersRaw = useAllMembers();
   const allMembers = allMembersRaw.filter((m) => !m.leftAt);
+
+  // Récupération par appareil : si le numéro de licence stocké sur ce
+  // téléphone ne correspond plus à aucune fiche (doublon supprimé, numéro
+  // corrigé par l'enseignant…), on retrouve la fiche liée à CET appareil et
+  // on bascule dessus automatiquement — l'adhérent n'a rien à refaire.
+  useEffect(() => {
+    if (!firebaseEnabled || !licence) return;
+    if (allMembers.length === 0) return; // pas encore chargé
+    if (allMembers.some((m) => m.id === licence)) return; // fiche encore là
+    const myId = getDeviceId();
+    if (!myId) return;
+    const byDevice = allMembers.find((m) => m.activeDeviceId === myId);
+    if (byDevice && byDevice.id !== licence) {
+      persistLicence(byDevice.id);
+      setLicence(byDevice.id);
+    }
+  }, [licence, allMembers]);
+
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [memberEdit, setMemberEdit] = useState(null);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
@@ -2818,10 +2836,11 @@ function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSav
       setError("Le numéro de licence est obligatoire.");
       return;
     }
-    // Identification mode: a prof already pre-filled the doc → we only need
-    // the licence to link the device. Names come from Firestore.
-    if (!found && (!fn || !ln)) {
-      setError("Renseigne ton prénom et nom (ta fiche n'existe pas encore).");
+    // On ne peut s'identifier QUE sur une fiche déjà créée par l'enseignant.
+    // Un numéro inconnu ne crée PLUS de fiche (sinon doublons). Seule
+    // exception : l'édition de sa propre fiche (initialLicence).
+    if (!found && !initialLicence) {
+      setError("Aucune fiche enregistrée avec ce numéro. Vérifie ton numéro de licence, ou demande à Sébastien.");
       return;
     }
     setBusy(true);
@@ -2851,12 +2870,14 @@ function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSav
           </div>
           <div className="flex-1">
             <div className="font-serif text-[17px] font-semibold text-ink leading-tight">
-              {initialLicence ? "Modifier mon profil" : found ? "S'identifier" : "Créer mon profil"}
+              {initialLicence ? "Modifier mon profil" : "M'identifier"}
             </div>
             <div className="text-[12px] text-ink-soft mt-0.5 leading-snug">
-              {found
-                ? "Ta fiche existe déjà — confirme pour la lier à cet appareil."
-                : "Si l'enseignant a déjà créé ta fiche, ton nom sera récupéré automatiquement."}
+              {initialLicence
+                ? "Mets à jour tes informations."
+                : found
+                ? "Ta fiche existe — confirme pour la lier à cet appareil."
+                : "Entre le numéro de licence que l'enseignant a enregistré pour toi."}
             </div>
           </div>
         </div>
@@ -2885,7 +2906,9 @@ function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSav
               </div>
             )}
           </div>
-          {!found && (
+          {/* Champs nom : uniquement pour l'édition de sa propre fiche. Lors
+              d'une identification, le nom vient de la fiche existante. */}
+          {initialLicence && (
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="text-[10.5px] font-bold tracking-section text-ink-soft uppercase">Prénom</label>
@@ -2909,6 +2932,12 @@ function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSav
               </div>
             </div>
           )}
+          {/* Numéro inconnu → on guide vers l'enseignant, sans créer de fiche. */}
+          {!initialLicence && !found && licence.trim() && lookup && lookup.found === false && (
+            <div className="text-[11.5px] text-ink-soft bg-gold/10 border border-gold/30 rounded-lg px-2.5 py-2 leading-snug">
+              Aucune fiche à ce numéro. Vérifie ton <strong>numéro de licence</strong>, ou demande à <strong>Sébastien</strong> de créer ta fiche.
+            </div>
+          )}
         </div>
 
         {error && (
@@ -2927,11 +2956,11 @@ function ProfileModal({ initialLicence, initialFirstName, initialLastName, onSav
           </button>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || (!found && !initialLicence)}
             className="text-[12.5px] font-semibold text-paper bg-pine rounded-lg px-4 py-2 flex items-center gap-1.5 shadow-card disabled:opacity-50"
           >
             <Check size={14} />
-            {busy ? "…" : found ? "S'identifier" : "Enregistrer"}
+            {busy ? "…" : initialLicence ? "Enregistrer" : "S'identifier"}
           </button>
         </div>
       </form>
@@ -5869,7 +5898,7 @@ function MemberDashboard({ member, courses, announcements, attendanceSessions = 
           </div>
           <div className="flex-1 min-w-0">
             <div className="font-serif text-[15px] font-semibold text-ink">
-              Créer mon profil
+              M'identifier
             </div>
             <div className="text-[12px] text-ink-soft leading-snug mt-0.5">
               Pour voir ta progression et tes prochains cours dans ton dashboard.
@@ -6568,7 +6597,7 @@ function buildAppShareMessage() {
     "",
     "*🔑 S'identifier*",
     "",
-    "Dans l'app : onglet *Dashboard* → « *Créer mon profil* » → entre ton *numéro de licence FFAB*. Ton nom s'affiche automatiquement — tu confirmes, et c'est bon ✅",
+    "Dans l'app : onglet *Dashboard* → « *M'identifier* » → entre ton *numéro de licence FFAB*. Ton nom s'affiche automatiquement — tu confirmes, et c'est bon ✅",
     "",
     "Tu n'as pas ton numéro de licence sous la main ? Contacte *Sébastien*, il te le communiquera 🙂",
     "",
