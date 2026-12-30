@@ -4794,19 +4794,38 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   const appUsage = (() => {
     const DAY = ONE_DAY;
     let installed = 0, active7 = 0, active30 = 0, lastSeenMax = 0;
+    const users = [];
     for (const m of members) {
       const seen = timestampMillis(m.lastSeenAt);
       const claimed = timestampMillis(m.deviceClaimedAt);
       const hasApp = Boolean(m.activeDeviceId) || seen > 0 || claimed > 0;
-      if (hasApp) installed++;
+      if (hasApp) {
+        installed++;
+        users.push({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), seen, claimed });
+      }
       if (seen > 0) {
         if (now - seen <= 7 * DAY) active7++;
         if (now - seen <= 30 * DAY) active30++;
         if (seen > lastSeenMax) lastSeenMax = seen;
       }
     }
-    return { installed, active7, active30, total: members.length, lastSeenMax };
+    // Les plus récemment actifs en tête ; ceux jamais ouverts (identifiés
+    // seulement) en fin de liste.
+    users.sort((a, b) => (b.seen || b.claimed || 0) - (a.seen || a.claimed || 0));
+    return { installed, active7, active30, total: members.length, lastSeenMax, users };
   })();
+
+  // Libellé de dernière activité d'un adhérent dans la liste "ont l'app".
+  const seenLabel = (u) => {
+    if (!u.seen) return u.claimed ? "identifié" : "—";
+    const diff = now - u.seen;
+    if (diff < 3600000) return "à l'instant";
+    if (diff < ONE_DAY) return `il y a ${Math.max(1, Math.round(diff / 3600000))} h`;
+    const d = Math.round(diff / ONE_DAY);
+    if (d <= 1) return "hier";
+    if (d < 30) return `il y a ${d} j`;
+    return `il y a ${Math.round(d / 30)} mois`;
+  };
 
   // ---- Sessions datées de la saison (+ groupe ciblé déduit du titre) ----
   const datedSessions = sessions
@@ -4966,6 +4985,8 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
     : [];
   // Semaine sélectionnée dans le graphe "taux de présence".
   const [selectedRateWeek, setSelectedRateWeek] = useState(null);
+  // Déplie la liste nominative des adhérents qui ont l'app.
+  const [showAppUsers, setShowAppUsers] = useState(false);
   // Feedback "lien copié" pour le bilan.
   const [bilanCopied, setBilanCopied] = useState(false);
   async function copyBilan() {
@@ -5538,13 +5559,27 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           <div className="flex-1 h-px hairline" />
         </div>
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-[12px] bg-pine/5 border border-pine/15 py-2.5">
+          <button
+            type="button"
+            onClick={() => appUsage.installed > 0 && setShowAppUsers((v) => !v)}
+            className={`rounded-[12px] bg-pine/5 border py-2.5 transition-colors ${
+              showAppUsers ? "border-pine/45" : "border-pine/15"
+            } ${appUsage.installed > 0 ? "active:bg-pine/10" : "cursor-default"}`}
+          >
             <div className="font-serif text-[22px] font-semibold text-pine tabular-nums leading-none">
               {appUsage.installed}
               <span className="text-[13px] text-ink-muted">/{appUsage.total}</span>
             </div>
-            <div className="text-[10px] text-ink-soft mt-1 leading-tight">ont l'app</div>
-          </div>
+            <div className="text-[10px] text-ink-soft mt-1 leading-tight flex items-center justify-center gap-0.5">
+              ont l'app
+              {appUsage.installed > 0 && (
+                <ChevronDown
+                  size={11}
+                  className={`transition-transform ${showAppUsers ? "rotate-180" : ""}`}
+                />
+              )}
+            </div>
+          </button>
           <div className="rounded-[12px] bg-gold/10 border border-gold/25 py-2.5">
             <div className="font-serif text-[22px] font-semibold text-gold tabular-nums leading-none">
               {appUsage.active7}
@@ -5558,9 +5593,37 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
             <div className="text-[10px] text-ink-soft mt-1 leading-tight">actifs 30 j</div>
           </div>
         </div>
+
+        {/* Liste nominative des adhérents qui ont l'app (dépliable). */}
+        {showAppUsers && (
+          <div className="mt-3 space-y-1.5 animate-slide-up">
+            {appUsage.users.length === 0 ? (
+              <div className="text-[12px] text-ink-muted italic text-center py-2">
+                Personne pour l'instant.
+              </div>
+            ) : (
+              appUsage.users.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex items-center gap-2.5 bg-paper rounded-[12px] px-3 py-2 border border-[rgba(34,30,24,0.06)]"
+                >
+                  <div className="w-7 h-7 rounded-full bg-pine text-paper text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                    {makeInitials(u.name)}
+                  </div>
+                  <div className="flex-1 min-w-0 text-[13px] text-ink font-medium truncate">
+                    {u.name || `Licence ${u.id}`}
+                  </div>
+                  <div className="text-[11px] text-ink-muted shrink-0">{seenLabel(u)}</div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
         <div className="text-[10.5px] text-ink-muted leading-snug mt-2.5">
-          « Ont l'app » = adhérents identifiés sur leur téléphone. « Actifs » =
-          ont ouvert l'app récemment. Cette mesure se construit au fil du temps.
+          « Ont l'app » = adhérents identifiés sur leur téléphone (appuie pour
+          voir qui). « Actifs » = ont ouvert l'app récemment. Cette mesure se
+          construit au fil du temps.
         </div>
       </div>
 
