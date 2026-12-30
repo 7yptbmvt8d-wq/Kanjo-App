@@ -1,4 +1,5 @@
 import { initializeApp, getApps } from "firebase/app";
+import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
 import { getAuth } from "firebase/auth";
 import {
   getFirestore,
@@ -26,6 +27,25 @@ let storage = null;
 
 if (firebaseEnabled) {
   app = getApps()[0] ?? initializeApp(config);
+
+  // App Check : empêche que Firestore/Storage soient lus ou modifiés depuis
+  // ailleurs que l'app officielle (protection des données des adhérents).
+  // Ne s'active QUE si une clé reCAPTCHA v3 est fournie — ainsi, tant que la
+  // configuration côté console Firebase n'est pas prête, rien ne change et
+  // rien ne casse. En dev, poser window.FIREBASE_APPCHECK_DEBUG_TOKEN = true
+  // (ou un token de debug) avant le chargement pour tester sur localhost.
+  const recaptchaKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
+  if (recaptchaKey) {
+    try {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(recaptchaKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } catch (err) {
+      console.warn("App Check non initialisé:", err);
+    }
+  }
+
   // Persistance hors-ligne (IndexedDB) : l'app reste utilisable sans réseau
   // (fréquent au dojo) et resynchronise à la reconnexion. Multi-onglets géré.
   // Repli silencieux sur le cache mémoire si IndexedDB est indisponible
