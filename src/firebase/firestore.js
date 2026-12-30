@@ -132,7 +132,7 @@ export function useAllMembers() {
   return list;
 }
 
-export async function createOrUpdateMember(licenseNum, { firstName, lastName, grade, gradeObtainedAt, birthYM, practiceLocations, group, contact }) {
+export async function createOrUpdateMember(licenseNum, { firstName, lastName, grade, gradeObtainedAt, birthYM, practiceLocations, group }) {
   if (!firebaseEnabled) return null;
   const id = String(licenseNum).trim();
   const ref = doc(db, "members", id);
@@ -150,9 +150,8 @@ export async function createOrUpdateMember(licenseNum, { firstName, lastName, gr
     // manuelle ; null pour repasser en automatique (déduit de l'âge).
     if (typeof group === "string") patch.group = group;
     else if (group === null) patch.group = null;
-    // contact : téléphone (élève ou parent) pour la relance en 1 tap.
-    if (typeof contact === "string") patch.contact = contact.trim();
-    else if (contact === null) patch.contact = null;
+    // NB : les numéros de téléphone ne sont jamais stockés dans le cloud —
+    // ils restent en local sur l'appareil du prof (voir localContacts).
     if (Object.keys(patch).length === 0) return null;
     return setDoc(ref, patch, { merge: true });
   }
@@ -164,7 +163,6 @@ export async function createOrUpdateMember(licenseNum, { firstName, lastName, gr
     gradeHistory: [],
     birthYM: typeof birthYM === "string" ? birthYM : null,
     group: typeof group === "string" ? group : null,
-    contact: typeof contact === "string" ? contact.trim() : null,
     // Par défaut : aucun lieu coché → on tag le dojo pour rester permissif
     // tant que le prof n'a pas tranché.
     practiceLocations: Array.isArray(practiceLocations) && practiceLocations.length > 0
@@ -325,38 +323,6 @@ export async function updateAttendance(sessionId, { presentIds, absentIds, corre
 export async function deleteAttendance(sessionId) {
   if (!firebaseEnabled) return null;
   return deleteDoc(doc(db, "attendance", String(sessionId)));
-}
-
-// ---- Vacances scolaires (exclusion d'assiduité des enfants) ----
-
-// Périodes saisies manuellement par le prof (Toussaint, hiver, printemps…).
-// Noël et été sont gérés automatiquement côté app. start/end = timestamps.
-export function useHolidays() {
-  const [list, setList] = useState([]);
-  useEffect(() => {
-    if (!firebaseEnabled) return undefined;
-    return onSnapshot(
-      collection(db, "holidays"),
-      (snap) => setList(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-      (err) => console.error("holidays snapshot error:", err),
-    );
-  }, []);
-  return list;
-}
-
-export async function addHoliday({ start, end, label }) {
-  if (!firebaseEnabled) return null;
-  return addDoc(collection(db, "holidays"), {
-    start: start instanceof Date ? start : null,
-    end: end instanceof Date ? end : null,
-    label: String(label || "").trim() || "Vacances scolaires",
-    createdAt: serverTimestamp(),
-  });
-}
-
-export async function deleteHoliday(id) {
-  if (!firebaseEnabled) return null;
-  return deleteDoc(doc(db, "holidays", String(id)));
 }
 
 // ---- Stages ----

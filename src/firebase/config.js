@@ -1,6 +1,11 @@
 import { initializeApp, getApps } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
 const config = {
@@ -21,7 +26,18 @@ let storage = null;
 
 if (firebaseEnabled) {
   app = getApps()[0] ?? initializeApp(config);
-  db = getFirestore(app);
+  // Persistance hors-ligne (IndexedDB) : l'app reste utilisable sans réseau
+  // (fréquent au dojo) et resynchronise à la reconnexion. Multi-onglets géré.
+  // Repli silencieux sur le cache mémoire si IndexedDB est indisponible
+  // (navigation privée, quota, SDK déjà initialisé).
+  try {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
+  } catch (err) {
+    console.warn("Firestore persistence indisponible, cache mémoire utilisé:", err);
+    db = getFirestore(app);
+  }
   auth = getAuth(app);
   storage = getStorage(app);
 }

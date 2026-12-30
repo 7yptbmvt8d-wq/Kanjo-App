@@ -67,12 +67,5 @@ service cloud.firestore {
       allow read: if true;
       allow write: if true;
     }
-
-    // Vacances scolaires — périodes saisies par le prof pour exclure
-    // l'assiduité des enfants (Aiki Baby / Jeunes). Même tier de sécurité.
-    match /holidays/{holidayId} {
-      allow read: if true;
-      allow write: if true;
-    }
   }
 }
