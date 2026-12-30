@@ -6433,7 +6433,7 @@ function buildAppShareMessage() {
     "",
     "*🔑 S'identifier*",
     "",
-    "Dans l'app : onglet *Dashboard* → « *Créer mon profil* » → entre ton *numéro de licence FFAB*. Si l'enseignant a déjà créé ta fiche, ton nom s'affiche tout seul — tu confirmes, et c'est bon ✅",
+    "Dans l'app : onglet *Dashboard* → « *Créer mon profil* » → entre ton *numéro de licence FFAB*. Ton nom s'affiche automatiquement — tu confirmes, et c'est bon ✅",
     "",
     "À bientôt sur le tatami ! 合気道",
   ].join("\n");
