@@ -246,6 +246,19 @@ export async function claimDevice(licenseNum, deviceId) {
   );
 }
 
+// Publie le « bilan du club » agrégé (aucune donnée nominative) dans un
+// document public unique, lu par la page statique /bilan. C'est le seul
+// document destiné à être lisible publiquement — le reste de la base reste
+// protégé. Déclenché par le bouton « Rafraîchir le bilan » du prof.
+export async function publishBilan(data) {
+  if (!firebaseEnabled || !data) return null;
+  return setDoc(
+    doc(db, "publicStats", "bilan"),
+    { ...data, updatedAt: serverTimestamp() },
+    { merge: false },
+  );
+}
+
 // « Dernier passage » de l'adhérent dans l'app — sert à la stat d'utilisation
 // du Dashboard prof (identifiés / actifs cette semaine). Écriture best-effort,
 // volontairement throttlée côté appelant (une fois / quelques heures) pour ne
