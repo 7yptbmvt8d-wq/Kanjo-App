@@ -6435,6 +6435,8 @@ function buildAppShareMessage() {
     "",
     "Dans l'app : onglet *Dashboard* → « *Créer mon profil* » → entre ton *numéro de licence FFAB*. Ton nom s'affiche automatiquement — tu confirmes, et c'est bon ✅",
     "",
+    "Tu n'as pas ton numéro de licence sous la main ? Contacte *Sébastien*, il te le communiquera 🙂",
+    "",
     "À bientôt sur le tatami ! 合気道",
   ].join("\n");
 }
