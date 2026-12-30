@@ -61,6 +61,7 @@ import {
   changeMemberLicence,
   claimDevice,
   touchMemberSeen,
+  publishBilan,
   createOrUpdateMember,
   deleteAnnouncement,
   deleteAttendance,
@@ -4745,6 +4746,136 @@ function GradeBreakdown({ label, total, counts }) {
   );
 }
 
+// Calcule les agrégats du « bilan du club » (aucune donnée nominative) à
+// partir des fiches, des pointages et du calendrier scolaire. Même logique de
+// saison / exclusion vacances que le Dashboard prof. Sert au bouton
+// « Rafraîchir le bilan » qui publie ce snapshot pour la page /bilan.
+function buildBilanSnapshot(allMembers, sessions, officialHolidays) {
+  const members = (allMembers || []).filter((m) => !isProfMember(m) && !m.leftAt);
+  const now = Date.now();
+  const season = currentSeasonRange(new Date(now));
+  const seasonSY = new Date(season.start).getFullYear();
+  const isBigBreak = (label) => {
+    const l = (label || "").toLowerCase();
+    return l.includes("noël") || l.includes("noel") || l.includes("été") || l.includes("ete");
+  };
+  const childBreaks = childBreakRanges(officialHolidays, seasonSY);
+  const adultBreaks = childBreaks.filter((r) => isBigBreak(r.label));
+  const breaksFor = (gid) => (isChildGroupId(gid) ? childBreaks : adultBreaks);
+
+  const dated = (sessions || [])
+    .map((s) => ({ ...s, _ms: timestampMillis(s.date), _group: courseGroup(s.courseTitle) }))
+    .filter((s) => s._ms > 0 && s._ms >= season.start && s._ms <= season.end)
+    .filter((s) => !(s._group && inAnyRange(s._ms, breaksFor(s._group))));
+
+  const iso = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+
+  // Répartition par groupe
+  const parGroupe = {};
+  for (const g of GROUPS) parGroupe[g.id] = 0;
+  for (const m of members) {
+    const g = memberGroup(m);
+    if (g && parGroupe[g] != null) parGroupe[g]++;
+  }
+
+  // Grades (par libellé)
+  const grades = {};
+  for (const m of members) {
+    const g = GRADES.find((x) => x.id === m.grade);
+    const label = g ? g.label : "—";
+    grades[label] = (grades[label] || 0) + 1;
+  }
+
+  // Âges
+  const ageList = members
+    .map((m) => ageInYears(m.birthYM))
+    .filter((a) => a != null)
+    .sort((a, b) => a - b);
+  const ages = ageList.length
+    ? {
+        min: ageList[0],
+        max: ageList[ageList.length - 1],
+        moy: Math.round((ageList.reduce((s, a) => s + a, 0) / ageList.length) * 10) / 10,
+        list: ageList,
+      }
+    : { min: 0, max: 0, moy: 0, list: [] };
+
+  // Présences globales + période réelle
+  let presentsTot = 0, totalTot = 0, minMs = 0, maxMs = 0;
+  for (const s of dated) {
+    const p = (s.presentIds || []).length;
+    const a = (s.absentIds || []).length;
+    presentsTot += p;
+    totalTot += p + a;
+    if (s._ms) {
+      if (!minMs || s._ms < minMs) minMs = s._ms;
+      if (s._ms > maxMs) maxMs = s._ms;
+    }
+  }
+  const tauxSaison = totalTot > 0 ? Math.round((presentsTot / totalTot) * 100) : 0;
+
+  // Par cours
+  const byCourse = new Map();
+  for (const s of dated) {
+    const t = s.courseTitle || "—";
+    if (!byCourse.has(t)) byCourse.set(t, { seances: 0, present: 0, total: 0 });
+    const c = byCourse.get(t);
+    const p = (s.presentIds || []).length;
+    const a = (s.absentIds || []).length;
+    c.seances++; c.present += p; c.total += p + a;
+  }
+  const parCours = Array.from(byCourse.entries())
+    .map(([cours, c]) => ({
+      cours,
+      seances: c.seances,
+      moy: c.seances ? Math.round((c.present / c.seances) * 10) / 10 : 0,
+      taux: c.total ? Math.round((c.present / c.total) * 100) : 0,
+    }))
+    .sort((a, b) => b.seances - a.seances);
+
+  // Par semaine
+  const byWeek = new Map();
+  for (const s of dated) {
+    const w = startOfWeekMs(s._ms);
+    if (!byWeek.has(w)) byWeek.set(w, { present: 0, total: 0 });
+    const x = byWeek.get(w);
+    const p = (s.presentIds || []).length;
+    const a = (s.absentIds || []).length;
+    x.present += p; x.total += p + a;
+  }
+  const semaines = Array.from(byWeek.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([w, x]) => ({ w, present: x.present, total: x.total, rate: x.total ? Math.round((x.present / x.total) * 100) : 0 }));
+
+  // Inscriptions par mois
+  const inscriptions = {};
+  for (const m of members) {
+    const ms = timestampMillis(m.createdAt);
+    if (!ms) continue;
+    const d = new Date(ms);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    inscriptions[key] = (inscriptions[key] || 0) + 1;
+  }
+
+  return {
+    generatedAt: iso(now),
+    effectif: members.length,
+    parGroupe,
+    grades,
+    ages,
+    seances: dated.length,
+    periode: { debut: minMs ? iso(minMs) : iso(season.start), fin: maxMs ? iso(maxMs) : iso(now) },
+    tauxSaison,
+    presencesTotales: presentsTot,
+    parCours,
+    semaines,
+    inscriptions,
+  };
+}
+
 function ProfDashboard({ members: allAdherents, sessions = [], stages = [], profName, officialHolidays = [], onManageHolidays, onNotify, onOpenPointage, onOpenStage }) {
   // Les adhérents partis sont exclus des statistiques (effectif, présence,
   // classements). Leur historique reste dans le Google Sheet.
@@ -5018,6 +5149,22 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
   const [showAppUsers, setShowAppUsers] = useState(false);
   // Feedback "lien copié" pour le bilan.
   const [bilanCopied, setBilanCopied] = useState(false);
+  // Rafraîchissement du bilan public : recalcule les agrégats (sans noms) et
+  // les publie dans publicStats/bilan, que la page /bilan lit en direct.
+  const [bilanState, setBilanState] = useState("idle"); // idle | busy | done | error
+  async function refreshBilan() {
+    setBilanState("busy");
+    try {
+      const data = buildBilanSnapshot(allAdherents, sessions, officialHolidays);
+      await publishBilan(data);
+      setBilanState("done");
+      setTimeout(() => setBilanState("idle"), 3000);
+    } catch (err) {
+      console.error("publishBilan failed:", err);
+      setBilanState("error");
+      setTimeout(() => setBilanState("idle"), 4000);
+    }
+  }
   async function copyBilan() {
     try {
       await navigator.clipboard.writeText(BILAN_URL);
@@ -5120,6 +5267,31 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           >
             {bilanCopied ? "Lien copié ✓" : "Copier le lien"}
           </button>
+        </div>
+        {/* Rafraîchir le bilan public avec les chiffres du jour. */}
+        <button
+          type="button"
+          onClick={refreshBilan}
+          disabled={bilanState === "busy"}
+          className={`mt-2 w-full text-[12px] font-semibold rounded-full px-3 py-2 flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-60 ${
+            bilanState === "done"
+              ? "text-pine border-pine/40 bg-pine/5"
+              : bilanState === "error"
+              ? "text-vermillion-500 border-vermillion-300 bg-vermillion-50"
+              : "text-gold border-gold/40 bg-gold/5"
+          }`}
+        >
+          <RefreshCw size={13} className={bilanState === "busy" ? "animate-spin" : ""} />
+          {bilanState === "busy"
+            ? "Mise à jour…"
+            : bilanState === "done"
+            ? "Bilan à jour ✓"
+            : bilanState === "error"
+            ? "Échec — réessaie"
+            : "Rafraîchir le bilan"}
+        </button>
+        <div className="text-[10.5px] text-ink-muted mt-1.5 px-1 leading-snug">
+          Met à jour la page bilan avec les chiffres du jour (effectif, présences, groupes…).
         </div>
       </div>
 

@@ -67,5 +67,14 @@ service cloud.firestore {
       allow read: if true;
       allow write: if true;
     }
+
+    // Statistiques publiques du club (bilan). Un seul doc "bilan" contenant
+    // des agrégats SANS donnée nominative, publié par le prof via le bouton
+    // "Rafraîchir le bilan" et lu par la page publique /bilan. Lecture
+    // ouverte (page partageable mairie/FFAB), écriture gardée côté app.
+    match /publicStats/{docId} {
+      allow read: if true;
+      allow write: if true;
+    }
   }
 }

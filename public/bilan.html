@@ -135,7 +135,7 @@
 </div>
 
 <script>
-const D = {
+const FALLBACK = {
   generatedAt:"2026-12-29",
   effectif:14,
   parGroupe:{"aiki-baby":3,"jeunes":3,"adultes":8},
@@ -165,6 +165,10 @@ const GOLD="#c9a24d",GOLDL="#e2c488",INKMUT="#8a7d5c",GRID="rgba(201,162,77,.14)
 const fdate=iso=>{const [y,m,d]=iso.split("-");return `${d}/${m}/${y}`;};
 const dm=ms=>{const d=new Date(ms);return `${d.getDate()}/${d.getMonth()+1}`;};
 
+// D = données affichées : secours statique au départ, remplacé en direct par
+// le document publicStats/bilan dès qu'il est lu (voir le chargeur plus bas).
+let D = FALLBACK;
+function renderAll(){
 document.getElementById("meta").textContent=`Document généré le ${fdate(D.generatedAt)} · période analysée : ${fdate(D.periode.debut)} → ${fdate(D.periode.fin)}`;
 document.getElementById("k-eff").textContent=D.effectif;
 document.getElementById("k-taux").textContent=D.tauxSaison+"%";
@@ -260,6 +264,45 @@ document.getElementById("foot").innerHTML=`Kanjo Aïkido Isulanu · Association 
     <div style="flex:1"><div style="font-family:var(--disp);font-size:26px;color:var(--gold)">${D.ages.max}</div><div style="font-size:11px;color:var(--ink-muted)">plus âgé</div></div>
   </div>
   <div style="margin-top:14px;font-size:12.5px;color:var(--ink-soft);line-height:1.6">Le club couvre toute la pyramide des âges, de l'éveil (4-5 ans) aux séniors débutants (jusqu'à 70 ans) — une mixité rare pour un club qui démarre.</div>`;
+})();
+}
+
+// Affiche d'abord le secours statique (instantané, même hors-ligne)…
+renderAll();
+
+// …puis tente de lire le bilan en direct depuis Firestore (publié par le prof
+// via « Rafraîchir le bilan »). En cas d'échec, on garde le secours affiché.
+(async()=>{
+  try{
+    const V="https://www.gstatic.com/firebasejs/11.0.2/";
+    const [{initializeApp},appCheckMod,{getFirestore,doc,getDoc}] = await Promise.all([
+      import(V+"firebase-app.js"),
+      import(V+"firebase-app-check.js"),
+      import(V+"firebase-firestore.js"),
+    ]);
+    const app=initializeApp({
+      apiKey:"AIzaSyDxVHxSqUNi2xdsFroVL1qON5a1RQVkq8s",
+      authDomain:"kanjo-aikido.firebaseapp.com",
+      projectId:"kanjo-aikido",
+      storageBucket:"kanjo-aikido.firebasestorage.app",
+      messagingSenderId:"319041643134",
+      appId:"1:319041643134:web:a7b6a5ef7629df953e2e2f"
+    });
+    // App Check (reCAPTCHA Enterprise) — indispensable une fois l'enforcement
+    // activé pour que la page puisse lire Firestore. Sans effet en monitoring.
+    try{
+      appCheckMod.initializeAppCheck(app,{
+        provider:new appCheckMod.ReCaptchaEnterpriseProvider("6Lfj-FQuAAAAAAT-5aKHvXWqTg3k8HPfbcljtnCD"),
+        isTokenAutoRefreshEnabled:true
+      });
+    }catch(_){}
+    const db=getFirestore(app);
+    const snap=await getDoc(doc(db,"publicStats","bilan"));
+    if(snap.exists()){
+      const live=snap.data();
+      if(live && live.effectif!=null && live.parGroupe){ D=live; renderAll(); }
+    }
+  }catch(_){ /* hors-ligne ou bloqué : le secours statique reste affiché */ }
 })();
 </script>
 </body>
