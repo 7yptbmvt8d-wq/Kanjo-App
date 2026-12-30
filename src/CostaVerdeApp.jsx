@@ -60,6 +60,7 @@ import {
   assignGrade,
   changeMemberLicence,
   claimDevice,
+  touchMemberSeen,
   createOrUpdateMember,
   deleteAnnouncement,
   deleteAttendance,
@@ -1521,6 +1522,21 @@ export default function CostaVerdeApp() {
       setKickedFromDevice(true);
     }
   }, [licence, member?.activeDeviceId]);
+
+  // « Dernier passage » pour la stat d'utilisation (Dashboard prof). On
+  // n'écrit qu'une fois toutes les 6 h par appareil/licence pour limiter les
+  // écritures Firestore — l'adhérent identifié qui ouvre l'app met à jour son
+  // lastSeenAt en silence.
+  useEffect(() => {
+    if (!firebaseEnabled || !licence || !member) return;
+    const key = `kanjo-aikido:seen:${licence}`;
+    let last = 0;
+    try { last = parseInt(localStorage.getItem(key) || "0", 10) || 0; } catch { /* ignore */ }
+    if (Date.now() - last < 6 * 3600 * 1000) return;
+    touchMemberSeen(licence)
+      .then(() => { try { localStorage.setItem(key, String(Date.now())); } catch { /* ignore */ } })
+      .catch(() => { /* best-effort */ });
+  }, [licence, member?.id]);
   // useAllMembers retourne tous les docs /members (profs + anciens
   // inclus). On filtre les anciens (leftAt non null) en amont — ils ne
   // sont plus comptés dans les stats, n'apparaissent plus en pointage,
@@ -4771,6 +4787,27 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
     .sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt))
     .slice(0, 3);
 
+  // ---- Utilisation de l'app par les adhérents ----
+  // « A l'app » = a identifié son compte sur un appareil (deviceClaimedAt /
+  // activeDeviceId) ou a déjà ouvert l'app identifié (lastSeenAt).
+  // « Actif » = a ouvert l'app récemment (lastSeenAt dans la fenêtre).
+  const appUsage = (() => {
+    const DAY = ONE_DAY;
+    let installed = 0, active7 = 0, active30 = 0, lastSeenMax = 0;
+    for (const m of members) {
+      const seen = timestampMillis(m.lastSeenAt);
+      const claimed = timestampMillis(m.deviceClaimedAt);
+      const hasApp = Boolean(m.activeDeviceId) || seen > 0 || claimed > 0;
+      if (hasApp) installed++;
+      if (seen > 0) {
+        if (now - seen <= 7 * DAY) active7++;
+        if (now - seen <= 30 * DAY) active30++;
+        if (seen > lastSeenMax) lastSeenMax = seen;
+      }
+    }
+    return { installed, active7, active30, total: members.length, lastSeenMax };
+  })();
+
   // ---- Sessions datées de la saison (+ groupe ciblé déduit du titre) ----
   const datedSessions = sessions
     .map((s) => ({ ...s, _ms: timestampMillis(s.date), _group: courseGroup(s.courseTitle) }))
@@ -5491,6 +5528,41 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
           </div>
         </div>
       )}
+
+      {/* Utilisation de l'app par les adhérents */}
+      <div className="mx-5 mt-7 bg-paper-card border border-[rgba(34,30,24,0.07)] rounded-[16px] p-4 shadow-card">
+        <div className="flex items-center gap-2 mb-3">
+          <div className="text-[11px] font-bold tracking-section text-ink-soft uppercase">
+            Utilisation de l'app
+          </div>
+          <div className="flex-1 h-px hairline" />
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-[12px] bg-pine/5 border border-pine/15 py-2.5">
+            <div className="font-serif text-[22px] font-semibold text-pine tabular-nums leading-none">
+              {appUsage.installed}
+              <span className="text-[13px] text-ink-muted">/{appUsage.total}</span>
+            </div>
+            <div className="text-[10px] text-ink-soft mt-1 leading-tight">ont l'app</div>
+          </div>
+          <div className="rounded-[12px] bg-gold/10 border border-gold/25 py-2.5">
+            <div className="font-serif text-[22px] font-semibold text-gold tabular-nums leading-none">
+              {appUsage.active7}
+            </div>
+            <div className="text-[10px] text-ink-soft mt-1 leading-tight">actifs 7 j</div>
+          </div>
+          <div className="rounded-[12px] bg-paper border border-[rgba(34,30,24,0.08)] py-2.5">
+            <div className="font-serif text-[22px] font-semibold text-ink tabular-nums leading-none">
+              {appUsage.active30}
+            </div>
+            <div className="text-[10px] text-ink-soft mt-1 leading-tight">actifs 30 j</div>
+          </div>
+        </div>
+        <div className="text-[10.5px] text-ink-muted leading-snug mt-2.5">
+          « Ont l'app » = adhérents identifiés sur leur téléphone. « Actifs » =
+          ont ouvert l'app récemment. Cette mesure se construit au fil du temps.
+        </div>
+      </div>
 
       {/* Effectif depuis le lancement — relégué en bas (peu parlant à faible effectif) */}
       <div className="mx-5 mt-7 bg-paper-card border border-[rgba(34,30,24,0.07)] rounded-[16px] p-4 shadow-card">

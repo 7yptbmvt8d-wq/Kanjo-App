@@ -246,6 +246,23 @@ export async function claimDevice(licenseNum, deviceId) {
   );
 }
 
+// « Dernier passage » de l'adhérent dans l'app — sert à la stat d'utilisation
+// du Dashboard prof (identifiés / actifs cette semaine). Écriture best-effort,
+// volontairement throttlée côté appelant (une fois / quelques heures) pour ne
+// pas générer une écriture à chaque rendu.
+export async function touchMemberSeen(licenseNum) {
+  if (!firebaseEnabled || !licenseNum) return null;
+  try {
+    return await setDoc(
+      doc(db, "members", String(licenseNum)),
+      { lastSeenAt: serverTimestamp() },
+      { merge: true },
+    );
+  } catch {
+    return null;
+  }
+}
+
 // Soft-delete : marque l'adhérent comme parti. La fiche reste en base
 // (la Cloud Function pose la date de départ dans le Google Sheet) mais
 // l'app la cache des listes actives. Pour réactiver, passer null.
