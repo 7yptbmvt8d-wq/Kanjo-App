@@ -5287,7 +5287,7 @@ function ProfDashboard({ members: allAdherents, sessions = [], stages = [], prof
             : bilanState === "done"
             ? "Bilan à jour ✓"
             : bilanState === "error"
-            ? "Échec — réessaie"
+            ? "Échec — ferme et rouvre l'app"
             : "Rafraîchir le bilan"}
         </button>
         <div className="text-[10.5px] text-ink-muted mt-1.5 px-1 leading-snug">
